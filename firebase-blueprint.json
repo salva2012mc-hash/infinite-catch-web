@@ -1,0 +1,575 @@
+{
+  "entities": {
+    "PlayerSave": {
+      "title": "PlayerSave",
+      "description": "Cloud save state for a player signed in with Google",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "coins": {
+          "type": "number"
+        },
+        "fishCount": {
+          "type": "number"
+        },
+        "totalCoinsEarned": {
+          "type": "number"
+        },
+        "playTimeSeconds": {
+          "type": "number"
+        },
+        "level": {
+          "type": "number",
+          "description": "Current player angler level derived from totalXp (starts at 1)"
+        },
+        "xp": {
+          "type": "number",
+          "description": "Current XP progress within the active level"
+        },
+        "totalXp": {
+          "type": "number",
+          "description": "Cumulative XP earned from catching fish"
+        },
+        "discoveredFish": {
+          "type": "object"
+        },
+        "maxFishWeights": {
+          "type": "object",
+          "description": "Maximum recorded weight in kg per species ID"
+        },
+        "ownedCosmetics": {
+          "type": "array",
+          "description": "Owned store cosmetics, Platinum Mastery fish hats, and Platinum Mastery fish shirts (up to 300)"
+        },
+        "equippedCosmetics": {
+          "type": "array"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "avatar": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "characterGender": {
+          "type": "string",
+          "enum": ["male", "female"],
+          "description": "Selected realistic angler character gender"
+        },
+        "backpackCapacity": {
+          "type": "number"
+        },
+        "lastUsernameChangeAt": {
+          "type": "number"
+        },
+        "hasOgTitle": {
+          "type": "boolean"
+        },
+        "claimedIndexRewards": {
+          "type": "object"
+        },
+        "claimedLevelRewards": {
+          "type": "object",
+          "description": "Map of level numbers (1-100) whose Reward Road milestone has been claimed"
+        },
+        "baitInventory": {
+          "type": "object",
+          "description": "Finite stock count per worm bait ID"
+        },
+        "equippedBaitId": {
+          "type": "string",
+          "description": "Currently equipped worm bait ID (omitted or null when none)"
+        },
+        "activeBaitCharges": {
+          "type": "number",
+          "description": "Remaining casts on the active multi-cast worm unit"
+        },
+        "luckBoostUntil": {
+          "type": "number",
+          "description": "Epoch timestamp in ms when the active timed luck boost expires (0 when inactive)"
+        },
+        "luckBoostMultiplier": {
+          "type": "number",
+          "description": "Active timed luck multiplier"
+        },
+        "underworldUnlocked": {
+          "type": "boolean"
+        },
+        "skyUnlocked": {
+          "type": "boolean",
+          "description": "Whether the player has unlocked the Sky Sanctuary zone"
+        },
+        "inventory": {
+          "type": "array"
+        },
+        "catchHistory": {
+          "type": "array",
+          "description": "Last 10 caught fish entries with date and time"
+        },
+        "seenRarityTutorials": {
+          "type": "array",
+          "description": "Rarities whose first-time minigame explanation has been seen"
+        },
+        "seenUnderworldIntro": {
+          "type": "boolean",
+          "description": "Whether the player has seen the first-time Underworld guide"
+        },
+        "seenUnderworldMarketIntro": {
+          "type": "boolean",
+          "description": "Whether the player has seen the first-time Underworld Market guide"
+        },
+        "hasVisitedUnderworld": {
+          "type": "boolean",
+          "description": "Whether the player has visited or unlocked the Underworld"
+        },
+        "cabinUnlocked": {
+          "type": "boolean",
+          "description": "Whether the Forest Cabin is unlocked"
+        },
+        "unlockedIslands": {
+          "type": "array",
+          "description": "List of unlocked map zone IDs"
+        },
+        "activeIslandId": {
+          "type": "string",
+          "description": "Currently active island/zone ID"
+        },
+        "ownedFurniture": {
+          "type": "array",
+          "description": "Owned 3D cabin furniture item IDs"
+        },
+        "cabinFurniturePlacements": {
+          "type": "array",
+          "description": "Placed furniture items inside the 3D Forest Cabin"
+        },
+        "cabinWallPlaques": {
+          "type": "array",
+          "description": "Mounted fish trophy plaques on the 3D Forest Cabin walls"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "coins",
+        "fishCount",
+        "totalCoinsEarned",
+        "playTimeSeconds",
+        "discoveredFish",
+        "ownedCosmetics",
+        "equippedCosmetics",
+        "username",
+        "avatar",
+        "backpackCapacity",
+        "lastUsernameChangeAt",
+        "hasOgTitle",
+        "claimedIndexRewards",
+        "underworldUnlocked",
+        "inventory",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public leaderboard stats for a player authenticated with Google (no PII)",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "usernameLower": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Lowercase normalized username for exact player search"
+        },
+        "avatar": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "catches": {
+          "type": "number"
+        },
+        "money": {
+          "type": "number"
+        },
+        "timeSeconds": {
+          "type": "number"
+        },
+        "isAdmin": {
+          "type": "boolean"
+        },
+        "hasOgTitle": {
+          "type": "boolean"
+        },
+        "bestFishId": {
+          "type": "number",
+          "description": "Species ID of the player's rarest/best discovered fish (0 if none)"
+        },
+        "discoveredCount": {
+          "type": "number",
+          "description": "Number of unique fish species discovered"
+        },
+        "masteredCount": {
+          "type": "number",
+          "description": "Number of species mastered with 50+ catches"
+        },
+        "underworldUnlocked": {
+          "type": "boolean",
+          "description": "Whether the player has unlocked the Underworld"
+        },
+        "equippedCosmetics": {
+          "type": "array",
+          "description": "Equipped cosmetic item IDs forming the player's current skin"
+        },
+        "clanId": {
+          "type": "string",
+          "description": "ID of the player's current clan, or null/empty string if none"
+        },
+        "clanName": {
+          "type": "string",
+          "description": "Display name of the player's current clan"
+        },
+        "clanIconId": {
+          "type": "string",
+          "description": "Mastery-style emblem ID of the player's current clan"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "username",
+        "avatar",
+        "catches",
+        "money",
+        "timeSeconds",
+        "isAdmin",
+        "hasOgTitle",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Friend request between two verified Google-authenticated players",
+      "type": "object",
+      "properties": {
+        "fromUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "fromUsername": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "fromAvatar": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "toUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "toUsername": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "toAvatar": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "fromUid",
+        "fromUsername",
+        "fromAvatar",
+        "toUid",
+        "toUsername",
+        "toAvatar",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserFriend": {
+      "title": "UserFriend",
+      "description": "Confirmed mutual friend entry belonging to userId",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "friendUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "avatar": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "isFavorite": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "friendUid",
+        "username",
+        "avatar",
+        "isFavorite",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Clan": {
+      "title": "Clan",
+      "description": "Fishing clan of up to 30 members ranked by combined total fish caught",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24
+        },
+        "nameLower": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "iconId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "presidentUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "presidentUsername": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "memberCount": {
+          "type": "number"
+        },
+        "totalCatches": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "name",
+        "nameLower",
+        "description",
+        "iconId",
+        "presidentUid",
+        "presidentUsername",
+        "memberCount",
+        "totalCatches",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClanMember": {
+      "title": "ClanMember",
+      "description": "Member roster record within a clan (strictly 1 president, VPs, members)",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "clanId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "avatar": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "role": {
+          "type": "string",
+          "enum": ["president", "vice_president", "member"]
+        },
+        "catches": {
+          "type": "number"
+        },
+        "hasOgTitle": {
+          "type": "boolean"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "clanId",
+        "username",
+        "avatar",
+        "role",
+        "catches",
+        "hasOgTitle",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "OgRodEvent": {
+      "title": "OgRodEvent",
+      "description": "Global claim counter for the unlimited 20-day orange OG fishing rod offer",
+      "type": "object",
+      "properties": {
+        "claimedCount": {
+          "type": "number"
+        },
+        "maxClaims": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["claimedCount", "maxClaims", "updatedAt"]
+    },
+    "OgRodClaim": {
+      "title": "OgRodClaim",
+      "description": "Per-user claim receipt proving an OG rod was claimed before expiration",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "claimedAt"]
+    }
+  },
+  "firestore": {
+    "/playerSaves/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerSave"
+      },
+      "description": "Private cloud save state belonging to the authenticated player."
+    },
+    "/leaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public leaderboard entries for Google-authenticated players."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/FriendRequest"
+      },
+      "description": "Friend requests sent between verified Google-authenticated players."
+    },
+    "/userFriends/{userId}/friends/{friendUid}": {
+      "schema": {
+        "$ref": "#/entities/UserFriend"
+      },
+      "description": "Confirmed mutual friends list belonging to userId."
+    },
+    "/clans/{clanId}": {
+      "schema": {
+        "$ref": "#/entities/Clan"
+      },
+      "description": "Fishing clans with up to 30 members and aggregated member catches."
+    },
+    "/clans/{clanId}/members/{memberUid}": {
+      "schema": {
+        "$ref": "#/entities/ClanMember"
+      },
+      "description": "Member records inside a clan."
+    },
+    "/globalEvents/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/OgRodEvent"
+      },
+      "description": "Global event counter tracking unlimited OG rod claims during the 20-day expiration window."
+    },
+    "/globalEvents/{eventId}/claims/{userId}": {
+      "schema": {
+        "$ref": "#/entities/OgRodClaim"
+      },
+      "description": "Unique claim record per verified user for the OG fishing rod during the 20-day event."
+    }
+  }
+}

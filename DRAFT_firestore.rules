@@ -1,0 +1,959 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all reads and writes by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'salva2012mc@gmail.com';
+    }
+
+    function isValidPlayerSaveCreate(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'coins',
+          'fishCount',
+          'totalCoinsEarned',
+          'playTimeSeconds',
+          'discoveredFish',
+          'ownedCosmetics',
+          'equippedCosmetics',
+          'username',
+          'avatar',
+          'backpackCapacity',
+          'lastUsernameChangeAt',
+          'hasOgTitle',
+          'claimedIndexRewards',
+          'underworldUnlocked',
+          'inventory',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'coins',
+          'fishCount',
+          'totalCoinsEarned',
+          'playTimeSeconds',
+          'level',
+          'xp',
+          'totalXp',
+          'discoveredFish',
+          'maxFishWeights',
+          'ownedCosmetics',
+          'equippedCosmetics',
+          'username',
+          'avatar',
+          'characterGender',
+          'backpackCapacity',
+          'lastUsernameChangeAt',
+          'hasOgTitle',
+          'claimedIndexRewards',
+          'claimedLevelRewards',
+          'baitInventory',
+          'equippedBaitId',
+          'activeBaitCharges',
+          'luckBoostUntil',
+          'luckBoostMultiplier',
+          'underworldUnlocked',
+          'inventory',
+          'catchHistory',
+          'seenRarityTutorials',
+          'seenUnderworldIntro',
+          'seenUnderworldMarketIntro',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerUid is string
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.ownerUid == request.auth.uid
+        && data.coins is number && data.coins >= 0
+        && data.fishCount is number && data.fishCount >= 0
+        && data.totalCoinsEarned is number && data.totalCoinsEarned >= 0
+        && data.playTimeSeconds is number && data.playTimeSeconds >= 0
+        && (!('level' in data) || (data.level is number && data.level >= 1 && data.level <= 100))
+        && (!('xp' in data) || (data.xp is number && data.xp >= 0 && data.xp <= 100000000))
+        && (!('totalXp' in data) || (data.totalXp is number && data.totalXp >= 0 && data.totalXp <= 1000000000))
+        && data.discoveredFish is map && data.discoveredFish.size() <= 200
+        && (!('maxFishWeights' in data) || (data.maxFishWeights is map && data.maxFishWeights.size() <= 200))
+        && data.ownedCosmetics is list && data.ownedCosmetics.size() <= 300 && (data.ownedCosmetics.size() == 0 || data.ownedCosmetics[0] is string)
+        && data.equippedCosmetics is list && data.equippedCosmetics.size() <= 50 && (data.equippedCosmetics.size() == 0 || data.equippedCosmetics[0] is string)
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 32
+        && data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 32
+        && (data.avatar != 'permadeath_admin' || isAdmin())
+        && (!('characterGender' in data) || data.characterGender in ['male', 'female'])
+        && data.backpackCapacity is number && data.backpackCapacity >= 10 && data.backpackCapacity <= 100
+        && data.lastUsernameChangeAt is number && data.lastUsernameChangeAt >= 0
+        && data.hasOgTitle is bool
+        && data.claimedIndexRewards is map && data.claimedIndexRewards.size() <= 200
+        && (!('claimedLevelRewards' in data) || (data.claimedLevelRewards is map && data.claimedLevelRewards.size() <= 200))
+        && (!('baitInventory' in data) || (data.baitInventory is map && data.baitInventory.size() <= 10))
+        && (!('equippedBaitId' in data) || data.equippedBaitId == null || data.equippedBaitId in ['worm_harbor', 'worm_korean', 'worm_luck5'])
+        && (!('activeBaitCharges' in data) || (data.activeBaitCharges is number && data.activeBaitCharges >= 0 && data.activeBaitCharges <= 99))
+        && (!('luckBoostUntil' in data) || (data.luckBoostUntil is number && data.luckBoostUntil >= 0))
+        && (!('luckBoostMultiplier' in data) || (data.luckBoostMultiplier is number && data.luckBoostMultiplier >= 1 && data.luckBoostMultiplier <= 1000))
+        && data.underworldUnlocked is bool
+        && data.inventory is list && data.inventory.size() <= 100 && (data.inventory.size() == 0 || data.inventory[0] is map)
+        && (!('catchHistory' in data) || (data.catchHistory is list && data.catchHistory.size() <= 10 && (data.catchHistory.size() == 0 || data.catchHistory[0] is map)))
+        && (!('seenRarityTutorials' in data) || (data.seenRarityTutorials is list && data.seenRarityTutorials.size() <= 10 && (data.seenRarityTutorials.size() == 0 || data.seenRarityTutorials[0] is string)))
+        && (!('seenUnderworldIntro' in data) || data.seenUnderworldIntro is bool)
+        && (!('seenUnderworldMarketIntro' in data) || data.seenUnderworldMarketIntro is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlayerSaveUpdate(data, userId) {
+      return data.keys().hasOnly([
+          'ownerUid',
+          'coins',
+          'fishCount',
+          'totalCoinsEarned',
+          'playTimeSeconds',
+          'level',
+          'xp',
+          'totalXp',
+          'discoveredFish',
+          'maxFishWeights',
+          'ownedCosmetics',
+          'equippedCosmetics',
+          'username',
+          'avatar',
+          'characterGender',
+          'backpackCapacity',
+          'lastUsernameChangeAt',
+          'hasOgTitle',
+          'claimedIndexRewards',
+          'claimedLevelRewards',
+          'baitInventory',
+          'equippedBaitId',
+          'activeBaitCharges',
+          'luckBoostUntil',
+          'luckBoostMultiplier',
+          'underworldUnlocked',
+          'inventory',
+          'catchHistory',
+          'seenRarityTutorials',
+          'seenUnderworldIntro',
+          'seenUnderworldMarketIntro',
+          'createdAt',
+          'updatedAt'
+        ])
+        && (!('ownerUid' in data) || (data.ownerUid is string && isValidId(data.ownerUid) && data.ownerUid == userId && data.ownerUid == request.auth.uid))
+        && (!('coins' in data) || (data.coins is number && data.coins >= 0))
+        && (!('fishCount' in data) || (data.fishCount is number && data.fishCount >= 0))
+        && (!('totalCoinsEarned' in data) || (data.totalCoinsEarned is number && data.totalCoinsEarned >= 0))
+        && (!('playTimeSeconds' in data) || (data.playTimeSeconds is number && data.playTimeSeconds >= 0))
+        && (!('level' in data) || (data.level is number && data.level >= 1 && data.level <= 100))
+        && (!('xp' in data) || (data.xp is number && data.xp >= 0 && data.xp <= 100000000))
+        && (!('totalXp' in data) || (data.totalXp is number && data.totalXp >= 0 && data.totalXp <= 1000000000))
+        && (!('discoveredFish' in data) || (data.discoveredFish is map && data.discoveredFish.size() <= 200))
+        && (!('maxFishWeights' in data) || (data.maxFishWeights is map && data.maxFishWeights.size() <= 200))
+        && (!('ownedCosmetics' in data) || (data.ownedCosmetics is list && data.ownedCosmetics.size() <= 300 && (data.ownedCosmetics.size() == 0 || data.ownedCosmetics[0] is string)))
+        && (!('equippedCosmetics' in data) || (data.equippedCosmetics is list && data.equippedCosmetics.size() <= 50 && (data.equippedCosmetics.size() == 0 || data.equippedCosmetics[0] is string)))
+        && (!('username' in data) || (data.username is string && data.username.size() >= 1 && data.username.size() <= 32))
+        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 32 && (data.avatar != 'permadeath_admin' || isAdmin())))
+        && (!('characterGender' in data) || data.characterGender in ['male', 'female'])
+        && (!('backpackCapacity' in data) || (data.backpackCapacity is number && data.backpackCapacity >= 10 && data.backpackCapacity <= 100))
+        && (!('lastUsernameChangeAt' in data) || (data.lastUsernameChangeAt is number && data.lastUsernameChangeAt >= 0))
+        && (!('hasOgTitle' in data) || data.hasOgTitle is bool)
+        && (!('claimedIndexRewards' in data) || (data.claimedIndexRewards is map && data.claimedIndexRewards.size() <= 200))
+        && (!('claimedLevelRewards' in data) || (data.claimedLevelRewards is map && data.claimedLevelRewards.size() <= 200))
+        && (!('baitInventory' in data) || (data.baitInventory is map && data.baitInventory.size() <= 10))
+        && (!('equippedBaitId' in data) || data.equippedBaitId == null || data.equippedBaitId in ['worm_harbor', 'worm_korean', 'worm_luck5'])
+        && (!('activeBaitCharges' in data) || (data.activeBaitCharges is number && data.activeBaitCharges >= 0 && data.activeBaitCharges <= 99))
+        && (!('luckBoostUntil' in data) || (data.luckBoostUntil is number && data.luckBoostUntil >= 0))
+        && (!('luckBoostMultiplier' in data) || (data.luckBoostMultiplier is number && data.luckBoostMultiplier >= 1 && data.luckBoostMultiplier <= 1000))
+        && (!('underworldUnlocked' in data) || data.underworldUnlocked is bool)
+        && (!('inventory' in data) || (data.inventory is list && data.inventory.size() <= 100 && (data.inventory.size() == 0 || data.inventory[0] is map)))
+        && (!('catchHistory' in data) || (data.catchHistory is list && data.catchHistory.size() <= 10 && (data.catchHistory.size() == 0 || data.catchHistory[0] is map)))
+        && (!('seenRarityTutorials' in data) || (data.seenRarityTutorials is list && data.seenRarityTutorials.size() <= 10 && (data.seenRarityTutorials.size() == 0 || data.seenRarityTutorials[0] is string)))
+        && (!('seenUnderworldIntro' in data) || data.seenUnderworldIntro is bool)
+        && (!('seenUnderworldMarketIntro' in data) || data.seenUnderworldMarketIntro is bool)
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardCreate(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'username',
+          'avatar',
+          'catches',
+          'money',
+          'timeSeconds',
+          'isAdmin',
+          'hasOgTitle',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'username',
+          'usernameLower',
+          'avatar',
+          'catches',
+          'money',
+          'timeSeconds',
+          'isAdmin',
+          'hasOgTitle',
+          'bestFishId',
+          'discoveredCount',
+          'masteredCount',
+          'underworldUnlocked',
+          'equippedCosmetics',
+          'clanId',
+          'clanName',
+          'clanIconId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerUid is string
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.ownerUid == request.auth.uid
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 32
+        && (!('usernameLower' in data) || (data.usernameLower is string && data.usernameLower.size() >= 1 && data.usernameLower.size() <= 32))
+        && data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 32
+        && (data.avatar != 'permadeath_admin' || isAdmin())
+        && data.catches is number && data.catches >= 0
+        && data.money is number && data.money >= 0
+        && data.timeSeconds is number && data.timeSeconds >= 0
+        && data.isAdmin is bool
+        && (!data.isAdmin || isAdmin())
+        && data.hasOgTitle is bool
+        && (!('bestFishId' in data) || (data.bestFishId is number && data.bestFishId >= 0 && data.bestFishId <= 500))
+        && (!('discoveredCount' in data) || (data.discoveredCount is number && data.discoveredCount >= 0 && data.discoveredCount <= 200))
+        && (!('masteredCount' in data) || (data.masteredCount is number && data.masteredCount >= 0 && data.masteredCount <= 200))
+        && (!('underworldUnlocked' in data) || data.underworldUnlocked is bool)
+        && (!('equippedCosmetics' in data) || (
+          data.equippedCosmetics is list
+          && data.equippedCosmetics.size() <= 50
+          && (data.equippedCosmetics.size() == 0 || data.equippedCosmetics[0] is string)
+        ))
+        && (!('clanId' in data) || data.clanId == null || (data.clanId is string && data.clanId.size() <= 128))
+        && (!('clanName' in data) || data.clanName == null || (data.clanName is string && data.clanName.size() <= 32))
+        && (!('clanIconId' in data) || data.clanIconId == null || (data.clanIconId is string && data.clanIconId.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardUpdate(data, userId) {
+      return data.keys().hasOnly([
+          'ownerUid',
+          'username',
+          'usernameLower',
+          'avatar',
+          'catches',
+          'money',
+          'timeSeconds',
+          'isAdmin',
+          'hasOgTitle',
+          'bestFishId',
+          'discoveredCount',
+          'masteredCount',
+          'underworldUnlocked',
+          'equippedCosmetics',
+          'clanId',
+          'clanName',
+          'clanIconId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && (!('ownerUid' in data) || (data.ownerUid is string && isValidId(data.ownerUid) && data.ownerUid == userId && data.ownerUid == request.auth.uid))
+        && (!('username' in data) || (data.username is string && data.username.size() >= 1 && data.username.size() <= 32))
+        && (!('usernameLower' in data) || (data.usernameLower is string && data.usernameLower.size() >= 1 && data.usernameLower.size() <= 32))
+        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 32 && (data.avatar != 'permadeath_admin' || isAdmin())))
+        && (!('catches' in data) || (data.catches is number && data.catches >= 0))
+        && (!('money' in data) || (data.money is number && data.money >= 0))
+        && (!('timeSeconds' in data) || (data.timeSeconds is number && data.timeSeconds >= 0))
+        && (!('isAdmin' in data) || (data.isAdmin is bool && (!data.isAdmin || isAdmin())))
+        && (!('hasOgTitle' in data) || data.hasOgTitle is bool)
+        && (!('bestFishId' in data) || (data.bestFishId is number && data.bestFishId >= 0 && data.bestFishId <= 500))
+        && (!('discoveredCount' in data) || (data.discoveredCount is number && data.discoveredCount >= 0 && data.discoveredCount <= 200))
+        && (!('masteredCount' in data) || (data.masteredCount is number && data.masteredCount >= 0 && data.masteredCount <= 200))
+        && (!('underworldUnlocked' in data) || data.underworldUnlocked is bool)
+        && (!('equippedCosmetics' in data) || (
+          data.equippedCosmetics is list
+          && data.equippedCosmetics.size() <= 50
+          && (data.equippedCosmetics.size() == 0 || data.equippedCosmetics[0] is string)
+        ))
+        && (!('clanId' in data) || data.clanId == null || (data.clanId is string && data.clanId.size() <= 128))
+        && (!('clanName' in data) || data.clanName == null || (data.clanName is string && data.clanName.size() <= 32))
+        && (!('clanIconId' in data) || data.clanIconId == null || (data.clanIconId is string && data.clanIconId.size() <= 40))
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    match /playerSaves/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidPlayerSaveCreate(incoming(), userId);
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidPlayerSaveUpdate(incoming(), userId)
+        && (!('ownerUid' in existing()) || existing().ownerUid == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerUid',
+          'coins',
+          'fishCount',
+          'totalCoinsEarned',
+          'playTimeSeconds',
+          'level',
+          'xp',
+          'totalXp',
+          'discoveredFish',
+          'maxFishWeights',
+          'ownedCosmetics',
+          'equippedCosmetics',
+          'username',
+          'avatar',
+          'characterGender',
+          'backpackCapacity',
+          'lastUsernameChangeAt',
+          'hasOgTitle',
+          'claimedIndexRewards',
+          'claimedLevelRewards',
+          'baitInventory',
+          'equippedBaitId',
+          'activeBaitCharges',
+          'luckBoostUntil',
+          'luckBoostMultiplier',
+          'underworldUnlocked',
+          'inventory',
+          'catchHistory',
+          'seenRarityTutorials',
+          'seenUnderworldIntro',
+          'seenUnderworldMarketIntro',
+          'updatedAt'
+        ])
+        && incoming().updatedAt is timestamp
+        && (
+          !('underworldUnlocked' in existing())
+          || !existing().underworldUnlocked
+          || incoming().underworldUnlocked == true
+          || isAdmin()
+          || (incoming().fishCount == 0 && incoming().coins == 0 && incoming().totalCoinsEarned == 0)
+        );
+
+      allow delete: if false;
+    }
+
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if request.query.limit != null
+        && request.query.limit <= 50;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardCreate(incoming(), userId);
+
+      allow update: if isValidId(userId)
+        && (
+          (
+            isOwner(userId)
+            && isValidLeaderboardUpdate(incoming(), userId)
+            && (!('ownerUid' in existing()) || existing().ownerUid == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerUid',
+              'username',
+              'usernameLower',
+              'avatar',
+              'catches',
+              'money',
+              'timeSeconds',
+              'isAdmin',
+              'hasOgTitle',
+              'bestFishId',
+              'discoveredCount',
+              'masteredCount',
+              'underworldUnlocked',
+              'equippedCosmetics',
+              'clanId',
+              'clanName',
+              'clanIconId',
+              'updatedAt'
+            ])
+            && incoming().updatedAt is timestamp
+          )
+          ||
+          (
+            isVerifiedUser()
+            && 'clanId' in existing()
+            && existing().clanId is string
+            && existing().clanId.size() > 0
+            && isValidId(existing().clanId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['clanId', 'clanName', 'clanIconId', 'updatedAt'])
+            && incoming().clanId == null
+            && incoming().clanName == ''
+            && incoming().clanIconId == ''
+            && incoming().updatedAt is timestamp
+            && exists(/databases/$(database)/documents/clans/$(existing().clanId)/members/$(request.auth.uid))
+            && get(/databases/$(database)/documents/clans/$(existing().clanId)/members/$(request.auth.uid)).data.role in ['president', 'vice_president']
+            && !existsAfter(/databases/$(database)/documents/clans/$(existing().clanId)/members/$(userId))
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    function isValidFriendRequestCreate(data, requestId) {
+      return data.keys().hasAll([
+          'fromUid',
+          'fromUsername',
+          'fromAvatar',
+          'toUid',
+          'toUsername',
+          'toAvatar',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fromUid',
+          'fromUsername',
+          'fromAvatar',
+          'toUid',
+          'toUsername',
+          'toAvatar',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.fromUid)
+        && isValidId(data.toUid)
+        && data.fromUid == request.auth.uid
+        && data.fromUid != data.toUid
+        && requestId == data.fromUid + '_' + data.toUid
+        && data.fromUsername is string && data.fromUsername.size() >= 1 && data.fromUsername.size() <= 32
+        && data.fromAvatar is string && data.fromAvatar.size() >= 1 && data.fromAvatar.size() <= 32
+        && data.toUsername is string && data.toUsername.size() >= 1 && data.toUsername.size() <= 32
+        && data.toAvatar is string && data.toAvatar.size() >= 1 && data.toAvatar.size() <= 32
+        && data.status == 'pending'
+        && exists(/databases/$(database)/documents/leaderboard/$(data.toUid))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendRequestUpdate(data, oldData) {
+      return data.keys().hasOnly([
+          'fromUid',
+          'fromUsername',
+          'fromAvatar',
+          'toUid',
+          'toUsername',
+          'toAvatar',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.fromUid == oldData.fromUid
+        && data.toUid == oldData.toUid
+        && data.fromUsername is string && data.fromUsername.size() >= 1 && data.fromUsername.size() <= 32
+        && data.fromAvatar is string && data.fromAvatar.size() >= 1 && data.fromAvatar.size() <= 32
+        && data.toUsername is string && data.toUsername.size() >= 1 && data.toUsername.size() <= 32
+        && data.toAvatar is string && data.toAvatar.size() >= 1 && data.toAvatar.size() <= 32
+        && data.updatedAt is timestamp
+        && (
+          (
+            oldData.toUid == request.auth.uid
+            && oldData.status == 'pending'
+            && data.status in ['accepted', 'rejected']
+            && data.diff(oldData).affectedKeys().hasOnly(['status', 'toUsername', 'toAvatar', 'updatedAt'])
+            && (
+              data.status == 'rejected'
+              || (
+                existsAfter(/databases/$(database)/documents/userFriends/$(oldData.fromUid)/friends/$(oldData.toUid))
+                && existsAfter(/databases/$(database)/documents/userFriends/$(oldData.toUid)/friends/$(oldData.fromUid))
+              )
+            )
+          )
+          ||
+          (
+            oldData.fromUid == request.auth.uid
+            && oldData.status == 'rejected'
+            && data.status == 'pending'
+            && data.diff(oldData).affectedKeys().hasOnly(['status', 'fromUsername', 'fromAvatar', 'updatedAt'])
+          )
+        );
+    }
+
+    match /friendRequests/{requestId} {
+      allow get: if isValidId(requestId)
+        && isVerifiedUser()
+        && (
+          (resource != null && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid))
+          || (resource == null && (requestId.matches('^' + request.auth.uid + '_.*') || requestId.matches('.*_' + request.auth.uid + '$')))
+        );
+
+      allow list: if isVerifiedUser()
+        && request.query.limit != null
+        && request.query.limit <= 50
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidFriendRequestCreate(incoming(), requestId);
+
+      allow update: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidFriendRequestUpdate(incoming(), existing());
+
+      allow delete: if isValidId(requestId)
+        && isVerifiedUser()
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    function isValidUserFriendCreate(data, userId, friendUid) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'friendUid',
+          'username',
+          'avatar',
+          'isFavorite',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'friendUid',
+          'username',
+          'avatar',
+          'isFavorite',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && isValidId(data.friendUid)
+        && data.ownerUid == userId
+        && data.friendUid == friendUid
+        && data.ownerUid != data.friendUid
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 32
+        && data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 32
+        && data.isFavorite is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (
+          (existsAfter(/databases/$(database)/documents/friendRequests/$(userId + '_' + friendUid))
+            && getAfter(/databases/$(database)/documents/friendRequests/$(userId + '_' + friendUid)).data.status == 'accepted')
+          ||
+          (existsAfter(/databases/$(database)/documents/friendRequests/$(friendUid + '_' + userId))
+            && getAfter(/databases/$(database)/documents/friendRequests/$(friendUid + '_' + userId)).data.status == 'accepted')
+        );
+    }
+
+    match /userFriends/{userId}/friends/{friendUid} {
+      allow get: if isValidId(userId)
+        && isValidId(friendUid)
+        && isVerifiedUser()
+        && (request.auth.uid == userId || request.auth.uid == friendUid);
+
+      allow list: if isValidId(userId)
+        && isOwner(userId)
+        && request.query.limit != null
+        && request.query.limit <= 100;
+
+      allow create: if isValidId(userId)
+        && isValidId(friendUid)
+        && isVerifiedUser()
+        && (request.auth.uid == userId || request.auth.uid == friendUid)
+        && isValidUserFriendCreate(incoming(), userId, friendUid);
+
+      allow update: if isValidId(userId)
+        && isValidId(friendUid)
+        && isOwner(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'username', 'avatar', 'updatedAt'])
+        && incoming().isFavorite is bool
+        && incoming().username is string && incoming().username.size() >= 1 && incoming().username.size() <= 32
+        && incoming().avatar is string && incoming().avatar.size() >= 1 && incoming().avatar.size() <= 32
+        && incoming().updatedAt is timestamp;
+
+      allow delete: if isValidId(userId)
+        && isValidId(friendUid)
+        && isVerifiedUser()
+        && (request.auth.uid == userId || request.auth.uid == friendUid);
+    }
+
+    function isValidClanCreate(data) {
+      return data.keys().hasAll([
+          'name',
+          'nameLower',
+          'description',
+          'iconId',
+          'presidentUid',
+          'presidentUsername',
+          'memberCount',
+          'totalCatches',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name',
+          'nameLower',
+          'description',
+          'iconId',
+          'presidentUid',
+          'presidentUsername',
+          'memberCount',
+          'totalCatches',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 3 && data.name.size() <= 24
+        && data.nameLower is string && data.nameLower.size() >= 3 && data.nameLower.size() <= 24
+        && data.description is string && data.description.size() <= 140
+        && data.iconId is string && data.iconId.size() >= 1 && data.iconId.size() <= 40
+        && isValidId(data.presidentUid)
+        && data.presidentUid == request.auth.uid
+        && data.presidentUsername is string && data.presidentUsername.size() >= 1 && data.presidentUsername.size() <= 32
+        && data.memberCount is int && data.memberCount == 1
+        && data.totalCatches is number && data.totalCatches >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClanUpdateShape(data) {
+      return data.keys().hasOnly([
+          'name',
+          'nameLower',
+          'description',
+          'iconId',
+          'presidentUid',
+          'presidentUsername',
+          'memberCount',
+          'totalCatches',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 3 && data.name.size() <= 24
+        && data.nameLower is string && data.nameLower.size() >= 3 && data.nameLower.size() <= 24
+        && data.description is string && data.description.size() <= 140
+        && data.iconId is string && data.iconId.size() >= 1 && data.iconId.size() <= 40
+        && isValidId(data.presidentUid)
+        && data.presidentUsername is string && data.presidentUsername.size() >= 1 && data.presidentUsername.size() <= 32
+        && data.memberCount is int && data.memberCount >= 1 && data.memberCount <= 30
+        && data.totalCatches is number && data.totalCatches >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClanMemberCreate(data, clanId, memberUid) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'clanId',
+          'username',
+          'avatar',
+          'role',
+          'catches',
+          'hasOgTitle',
+          'joinedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'clanId',
+          'username',
+          'avatar',
+          'role',
+          'catches',
+          'hasOgTitle',
+          'joinedAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == memberUid
+        && data.clanId == clanId
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 32
+        && data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 32
+        && data.role in ['president', 'member']
+        && data.catches is number && data.catches >= 0
+        && data.hasOgTitle is bool
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClanMemberUpdateShape(data) {
+      return data.keys().hasOnly([
+          'ownerUid',
+          'clanId',
+          'username',
+          'avatar',
+          'role',
+          'catches',
+          'hasOgTitle',
+          'joinedAt',
+          'updatedAt'
+        ])
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 32
+        && data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 32
+        && data.role in ['president', 'vice_president', 'member']
+        && data.catches is number && data.catches >= 0
+        && data.hasOgTitle is bool
+        && data.updatedAt is timestamp;
+    }
+
+    match /clans/{clanId} {
+      allow get: if isValidId(clanId);
+      allow list: if request.query.limit != null && request.query.limit <= 50;
+
+      allow create: if isValidId(clanId)
+        && isVerifiedUser()
+        && isValidClanCreate(incoming())
+        && existsAfter(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid)).data.role == 'president';
+
+      allow update: if isValidId(clanId)
+        && isVerifiedUser()
+        && isValidClanUpdateShape(incoming())
+        && (
+          // 1. Edit clan metadata (President or Vice President)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameLower', 'description', 'iconId', 'updatedAt'])
+            && exists(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid))
+            && get(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid)).data.role in ['president', 'vice_president']
+          )
+          ||
+          // 2. Join clan (enforces <= 30 members)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'totalCatches', 'updatedAt'])
+            && existing().memberCount < 30
+            && incoming().memberCount == existing().memberCount + 1
+            && !exists(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid))
+          )
+          ||
+          // 3. Leave or kick member
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'totalCatches', 'updatedAt'])
+            && existing().memberCount > 1
+            && incoming().memberCount == existing().memberCount - 1
+            && exists(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid))
+            && (
+              !existsAfter(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid))
+              || get(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid)).data.role in ['president', 'vice_president']
+            )
+          )
+          ||
+          // 4. Transfer presidency atomically (strictly 1 president)
+          (
+            existing().presidentUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['presidentUid', 'presidentUsername', 'updatedAt'])
+            && incoming().presidentUid != request.auth.uid
+            && exists(/databases/$(database)/documents/clans/$(clanId)/members/$(incoming().presidentUid))
+            && getAfter(/databases/$(database)/documents/clans/$(clanId)/members/$(incoming().presidentUid)).data.role == 'president'
+          )
+          ||
+          // 5. Sync clan total catches from members
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalCatches', 'updatedAt'])
+            && exists(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid))
+          )
+        );
+
+      allow delete: if isValidId(clanId)
+        && isVerifiedUser()
+        && existing().presidentUid == request.auth.uid
+        && existing().memberCount == 1
+        && !existsAfter(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid));
+
+      match /members/{memberUid} {
+        allow get: if isValidId(clanId) && isValidId(memberUid);
+        allow list: if isValidId(clanId)
+          && request.query.limit != null
+          && request.query.limit <= 30;
+
+        allow create: if isValidId(clanId)
+          && isValidId(memberUid)
+          && isOwner(memberUid)
+          && isValidClanMemberCreate(incoming(), clanId, memberUid)
+          && (
+            (
+              !exists(/databases/$(database)/documents/clans/$(clanId))
+              && incoming().role == 'president'
+              && existsAfter(/databases/$(database)/documents/clans/$(clanId))
+              && getAfter(/databases/$(database)/documents/clans/$(clanId)).data.presidentUid == memberUid
+              && getAfter(/databases/$(database)/documents/clans/$(clanId)).data.memberCount == 1
+            )
+            ||
+            (
+              exists(/databases/$(database)/documents/clans/$(clanId))
+              && get(/databases/$(database)/documents/clans/$(clanId)).data.memberCount < 30
+              && incoming().role == 'member'
+              && getAfter(/databases/$(database)/documents/clans/$(clanId)).data.memberCount == get(/databases/$(database)/documents/clans/$(clanId)).data.memberCount + 1
+            )
+          );
+
+        allow update: if isValidId(clanId)
+          && isValidId(memberUid)
+          && isVerifiedUser()
+          && isValidClanMemberUpdateShape(incoming())
+          && (
+            (
+              isOwner(memberUid)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'avatar', 'catches', 'hasOgTitle', 'updatedAt'])
+            )
+            ||
+            (
+              exists(/databases/$(database)/documents/clans/$(clanId))
+              && get(/databases/$(database)/documents/clans/$(clanId)).data.presidentUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+              && (
+                (
+                  memberUid != request.auth.uid
+                  && incoming().role in ['vice_president', 'member']
+                )
+                ||
+                (
+                  memberUid != request.auth.uid
+                  && incoming().role == 'president'
+                  && getAfter(/databases/$(database)/documents/clans/$(clanId)).data.presidentUid == memberUid
+                  && getAfter(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid)).data.role != 'president'
+                )
+                ||
+                (
+                  memberUid == request.auth.uid
+                  && incoming().role in ['vice_president', 'member']
+                  && getAfter(/databases/$(database)/documents/clans/$(clanId)).data.presidentUid != request.auth.uid
+                )
+              )
+            )
+          );
+
+        allow delete: if isValidId(clanId)
+          && isValidId(memberUid)
+          && isVerifiedUser()
+          && (
+            (
+              isOwner(memberUid)
+              && (
+                existing().role != 'president'
+                || (
+                  get(/databases/$(database)/documents/clans/$(clanId)).data.memberCount == 1
+                  && !existsAfter(/databases/$(database)/documents/clans/$(clanId))
+                )
+              )
+            )
+            ||
+            (
+              exists(/databases/$(database)/documents/clans/$(clanId))
+              && get(/databases/$(database)/documents/clans/$(clanId)).data.presidentUid == request.auth.uid
+              && memberUid != request.auth.uid
+              && existing().role != 'president'
+            )
+            ||
+            (
+              exists(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid))
+              && get(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid)).data.role == 'vice_president'
+              && existing().role == 'member'
+            )
+          );
+      }
+    }
+
+    function isOgRodOfferActive() {
+      return request.time < timestamp.value(1796941800000);
+    }
+
+    function isValidOgRodState(data) {
+      return data.keys().hasAll(['claimedCount', 'maxClaims', 'updatedAt'])
+        && data.keys().hasOnly(['claimedCount', 'maxClaims', 'updatedAt'])
+        && data.claimedCount is int
+        && data.claimedCount >= 1
+        && data.maxClaims is int
+        && data.maxClaims >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOgRodClaim(data, userId) {
+      return data.keys().hasAll(['ownerUid', 'claimedAt'])
+        && data.keys().hasOnly(['ownerUid', 'claimedAt'])
+        && data.ownerUid is string
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.ownerUid == request.auth.uid
+        && data.claimedAt is timestamp;
+    }
+
+    match /globalEvents/{eventId} {
+      allow get: if isValidId(eventId) && eventId == 'ogRod';
+      allow list: if false;
+
+      allow create: if isValidId(eventId)
+        && eventId == 'ogRod'
+        && isVerifiedUser()
+        && isOgRodOfferActive()
+        && isValidOgRodState(incoming())
+        && incoming().claimedCount == 1
+        && incoming().updatedAt is timestamp
+        && !exists(/databases/$(database)/documents/globalEvents/ogRod/claims/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/globalEvents/ogRod/claims/$(request.auth.uid));
+
+      allow update: if isValidId(eventId)
+        && eventId == 'ogRod'
+        && isVerifiedUser()
+        && isOgRodOfferActive()
+        && isValidOgRodState(incoming())
+        && incoming().claimedCount == existing().claimedCount + 1
+        && incoming().updatedAt is timestamp
+        && incoming().diff(existing()).affectedKeys().hasOnly(['claimedCount', 'updatedAt'])
+        && !exists(/databases/$(database)/documents/globalEvents/ogRod/claims/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/globalEvents/ogRod/claims/$(request.auth.uid));
+
+      allow delete: if false;
+
+      match /claims/{userId} {
+        allow get: if isValidId(eventId)
+          && eventId == 'ogRod'
+          && isValidId(userId)
+          && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isValidId(eventId)
+          && eventId == 'ogRod'
+          && isValidId(userId)
+          && isOwner(userId)
+          && isOgRodOfferActive()
+          && isValidOgRodClaim(incoming(), userId)
+          && incoming().claimedAt is timestamp
+          && (
+            (!exists(/databases/$(database)/documents/globalEvents/ogRod)
+              && getAfter(/databases/$(database)/documents/globalEvents/ogRod).data.claimedCount == 1)
+            ||
+            (exists(/databases/$(database)/documents/globalEvents/ogRod)
+              && getAfter(/databases/$(database)/documents/globalEvents/ogRod).data.claimedCount == get(/databases/$(database)/documents/globalEvents/ogRod).data.claimedCount + 1)
+          );
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}
