@@ -82,11 +82,21 @@ service cloud.firestore {
           'luckBoostUntil',
           'luckBoostMultiplier',
           'underworldUnlocked',
+          'skyUnlocked',
           'inventory',
           'catchHistory',
           'seenRarityTutorials',
           'seenUnderworldIntro',
           'seenUnderworldMarketIntro',
+          'hasVisitedUnderworld',
+          'cabinUnlocked',
+          'unlockedIslands',
+          'activeIslandId',
+          'ownedFurniture',
+          'cabinFurniturePlacements',
+          'cabinWallPlaques',
+          'settings',
+          'lastUpdated',
           'createdAt',
           'updatedAt'
         ])
@@ -99,104 +109,89 @@ service cloud.firestore {
         && data.totalCoinsEarned is number && data.totalCoinsEarned >= 0
         && data.playTimeSeconds is number && data.playTimeSeconds >= 0
         && (!('level' in data) || (data.level is number && data.level >= 1 && data.level <= 100))
-        && (!('xp' in data) || (data.xp is number && data.xp >= 0 && data.xp <= 100000000))
+        && (!('xp' in data) || (data.xp is number && data.xp >= 0 && data.xp <= 1000000000))
         && (!('totalXp' in data) || (data.totalXp is number && data.totalXp >= 0 && data.totalXp <= 1000000000))
-        && data.discoveredFish is map && data.discoveredFish.size() <= 200
-        && (!('maxFishWeights' in data) || (data.maxFishWeights is map && data.maxFishWeights.size() <= 200))
-        && data.ownedCosmetics is list && data.ownedCosmetics.size() <= 300 && (data.ownedCosmetics.size() == 0 || data.ownedCosmetics[0] is string)
+        && data.discoveredFish is map && data.discoveredFish.size() <= 500
+        && (!('maxFishWeights' in data) || (data.maxFishWeights is map && data.maxFishWeights.size() <= 500))
+        && data.ownedCosmetics is list && data.ownedCosmetics.size() <= 500 && (data.ownedCosmetics.size() == 0 || data.ownedCosmetics[0] is string)
         && data.equippedCosmetics is list && data.equippedCosmetics.size() <= 50 && (data.equippedCosmetics.size() == 0 || data.equippedCosmetics[0] is string)
         && data.username is string && data.username.size() >= 1 && data.username.size() <= 32
         && data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 32
         && (data.avatar != 'permadeath_admin' || isAdmin())
-        && (!('characterGender' in data) || data.characterGender in ['male', 'female'])
+        && (!('characterGender' in data) || data.characterGender == null || data.characterGender in ['male', 'female'])
         && data.backpackCapacity is number && data.backpackCapacity >= 10 && data.backpackCapacity <= 100
         && data.lastUsernameChangeAt is number && data.lastUsernameChangeAt >= 0
         && data.hasOgTitle is bool
-        && data.claimedIndexRewards is map && data.claimedIndexRewards.size() <= 200
-        && (!('claimedLevelRewards' in data) || (data.claimedLevelRewards is map && data.claimedLevelRewards.size() <= 200))
-        && (!('baitInventory' in data) || (data.baitInventory is map && data.baitInventory.size() <= 10))
-        && (!('equippedBaitId' in data) || data.equippedBaitId == null || data.equippedBaitId in ['worm_harbor', 'worm_korean', 'worm_luck5'])
-        && (!('activeBaitCharges' in data) || (data.activeBaitCharges is number && data.activeBaitCharges >= 0 && data.activeBaitCharges <= 99))
+        && data.claimedIndexRewards is map && data.claimedIndexRewards.size() <= 500
+        && (!('claimedLevelRewards' in data) || (data.claimedLevelRewards is map && data.claimedLevelRewards.size() <= 500))
+        && (!('baitInventory' in data) || (data.baitInventory is map && data.baitInventory.size() <= 20))
+        && (!('equippedBaitId' in data) || data.equippedBaitId == null || data.equippedBaitId in ['worm_harbor', 'worm_korean', 'worm_luck5', 'worm_coal', 'worm_magma', 'worm_obsidian'])
+        && (!('activeBaitCharges' in data) || (data.activeBaitCharges is number && data.activeBaitCharges >= 0 && data.activeBaitCharges <= 9999))
         && (!('luckBoostUntil' in data) || (data.luckBoostUntil is number && data.luckBoostUntil >= 0))
         && (!('luckBoostMultiplier' in data) || (data.luckBoostMultiplier is number && data.luckBoostMultiplier >= 1 && data.luckBoostMultiplier <= 1000))
         && data.underworldUnlocked is bool
+        && (!('skyUnlocked' in data) || data.skyUnlocked is bool)
         && data.inventory is list && data.inventory.size() <= 100 && (data.inventory.size() == 0 || data.inventory[0] is map)
-        && (!('catchHistory' in data) || (data.catchHistory is list && data.catchHistory.size() <= 10 && (data.catchHistory.size() == 0 || data.catchHistory[0] is map)))
-        && (!('seenRarityTutorials' in data) || (data.seenRarityTutorials is list && data.seenRarityTutorials.size() <= 10 && (data.seenRarityTutorials.size() == 0 || data.seenRarityTutorials[0] is string)))
+        && (!('catchHistory' in data) || (data.catchHistory is list && data.catchHistory.size() <= 50 && (data.catchHistory.size() == 0 || data.catchHistory[0] is map)))
+        && (!('seenRarityTutorials' in data) || (data.seenRarityTutorials is list && data.seenRarityTutorials.size() <= 20 && (data.seenRarityTutorials.size() == 0 || data.seenRarityTutorials[0] is string)))
         && (!('seenUnderworldIntro' in data) || data.seenUnderworldIntro is bool)
         && (!('seenUnderworldMarketIntro' in data) || data.seenUnderworldMarketIntro is bool)
+        && (!('hasVisitedUnderworld' in data) || data.hasVisitedUnderworld is bool)
+        && (!('cabinUnlocked' in data) || data.cabinUnlocked is bool)
+        && (!('unlockedIslands' in data) || (data.unlockedIslands is list && data.unlockedIslands.size() <= 20 && (data.unlockedIslands.size() == 0 || data.unlockedIslands[0] is string)))
+        && (!('activeIslandId' in data) || (data.activeIslandId is string && data.activeIslandId.size() <= 40))
+        && (!('ownedFurniture' in data) || (data.ownedFurniture is list && data.ownedFurniture.size() <= 200 && (data.ownedFurniture.size() == 0 || data.ownedFurniture[0] is string)))
+        && (!('cabinFurniturePlacements' in data) || (data.cabinFurniturePlacements is list && data.cabinFurniturePlacements.size() <= 100 && (data.cabinFurniturePlacements.size() == 0 || data.cabinFurniturePlacements[0] is map)))
+        && (!('cabinWallPlaques' in data) || (data.cabinWallPlaques is list && data.cabinWallPlaques.size() <= 10 && (data.cabinWallPlaques.size() == 0 || data.cabinWallPlaques[0] is map)))
+        && (!('settings' in data) || (data.settings is map && data.settings.size() <= 15))
+        && (!('lastUpdated' in data) || (data.lastUpdated is number && data.lastUpdated >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidPlayerSaveUpdate(data, userId) {
-      return data.keys().hasOnly([
-          'ownerUid',
-          'coins',
-          'fishCount',
-          'totalCoinsEarned',
-          'playTimeSeconds',
-          'level',
-          'xp',
-          'totalXp',
-          'discoveredFish',
-          'maxFishWeights',
-          'ownedCosmetics',
-          'equippedCosmetics',
-          'username',
-          'avatar',
-          'characterGender',
-          'backpackCapacity',
-          'lastUsernameChangeAt',
-          'hasOgTitle',
-          'claimedIndexRewards',
-          'claimedLevelRewards',
-          'baitInventory',
-          'equippedBaitId',
-          'activeBaitCharges',
-          'luckBoostUntil',
-          'luckBoostMultiplier',
-          'underworldUnlocked',
-          'inventory',
-          'catchHistory',
-          'seenRarityTutorials',
-          'seenUnderworldIntro',
-          'seenUnderworldMarketIntro',
-          'createdAt',
-          'updatedAt'
-        ])
-        && (!('ownerUid' in data) || (data.ownerUid is string && isValidId(data.ownerUid) && data.ownerUid == userId && data.ownerUid == request.auth.uid))
+      return (!('ownerUid' in data) || (data.ownerUid is string && isValidId(data.ownerUid) && data.ownerUid == userId && data.ownerUid == request.auth.uid))
         && (!('coins' in data) || (data.coins is number && data.coins >= 0))
         && (!('fishCount' in data) || (data.fishCount is number && data.fishCount >= 0))
         && (!('totalCoinsEarned' in data) || (data.totalCoinsEarned is number && data.totalCoinsEarned >= 0))
         && (!('playTimeSeconds' in data) || (data.playTimeSeconds is number && data.playTimeSeconds >= 0))
         && (!('level' in data) || (data.level is number && data.level >= 1 && data.level <= 100))
-        && (!('xp' in data) || (data.xp is number && data.xp >= 0 && data.xp <= 100000000))
+        && (!('xp' in data) || (data.xp is number && data.xp >= 0 && data.xp <= 1000000000))
         && (!('totalXp' in data) || (data.totalXp is number && data.totalXp >= 0 && data.totalXp <= 1000000000))
-        && (!('discoveredFish' in data) || (data.discoveredFish is map && data.discoveredFish.size() <= 200))
-        && (!('maxFishWeights' in data) || (data.maxFishWeights is map && data.maxFishWeights.size() <= 200))
-        && (!('ownedCosmetics' in data) || (data.ownedCosmetics is list && data.ownedCosmetics.size() <= 300 && (data.ownedCosmetics.size() == 0 || data.ownedCosmetics[0] is string)))
+        && (!('discoveredFish' in data) || (data.discoveredFish is map && data.discoveredFish.size() <= 500))
+        && (!('maxFishWeights' in data) || (data.maxFishWeights is map && data.maxFishWeights.size() <= 500))
+        && (!('ownedCosmetics' in data) || (data.ownedCosmetics is list && data.ownedCosmetics.size() <= 500 && (data.ownedCosmetics.size() == 0 || data.ownedCosmetics[0] is string)))
         && (!('equippedCosmetics' in data) || (data.equippedCosmetics is list && data.equippedCosmetics.size() <= 50 && (data.equippedCosmetics.size() == 0 || data.equippedCosmetics[0] is string)))
         && (!('username' in data) || (data.username is string && data.username.size() >= 1 && data.username.size() <= 32))
         && (!('avatar' in data) || (data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 32 && (data.avatar != 'permadeath_admin' || isAdmin())))
-        && (!('characterGender' in data) || data.characterGender in ['male', 'female'])
+        && (!('characterGender' in data) || data.characterGender == null || data.characterGender in ['male', 'female'])
         && (!('backpackCapacity' in data) || (data.backpackCapacity is number && data.backpackCapacity >= 10 && data.backpackCapacity <= 100))
         && (!('lastUsernameChangeAt' in data) || (data.lastUsernameChangeAt is number && data.lastUsernameChangeAt >= 0))
         && (!('hasOgTitle' in data) || data.hasOgTitle is bool)
-        && (!('claimedIndexRewards' in data) || (data.claimedIndexRewards is map && data.claimedIndexRewards.size() <= 200))
-        && (!('claimedLevelRewards' in data) || (data.claimedLevelRewards is map && data.claimedLevelRewards.size() <= 200))
-        && (!('baitInventory' in data) || (data.baitInventory is map && data.baitInventory.size() <= 10))
-        && (!('equippedBaitId' in data) || data.equippedBaitId == null || data.equippedBaitId in ['worm_harbor', 'worm_korean', 'worm_luck5'])
-        && (!('activeBaitCharges' in data) || (data.activeBaitCharges is number && data.activeBaitCharges >= 0 && data.activeBaitCharges <= 99))
+        && (!('claimedIndexRewards' in data) || (data.claimedIndexRewards is map && data.claimedIndexRewards.size() <= 500))
+        && (!('claimedLevelRewards' in data) || (data.claimedLevelRewards is map && data.claimedLevelRewards.size() <= 500))
+        && (!('baitInventory' in data) || (data.baitInventory is map && data.baitInventory.size() <= 20))
+        && (!('equippedBaitId' in data) || data.equippedBaitId == null || data.equippedBaitId in ['worm_harbor', 'worm_korean', 'worm_luck5', 'worm_coal', 'worm_magma', 'worm_obsidian'])
+        && (!('activeBaitCharges' in data) || (data.activeBaitCharges is number && data.activeBaitCharges >= 0 && data.activeBaitCharges <= 9999))
         && (!('luckBoostUntil' in data) || (data.luckBoostUntil is number && data.luckBoostUntil >= 0))
         && (!('luckBoostMultiplier' in data) || (data.luckBoostMultiplier is number && data.luckBoostMultiplier >= 1 && data.luckBoostMultiplier <= 1000))
         && (!('underworldUnlocked' in data) || data.underworldUnlocked is bool)
+        && (!('skyUnlocked' in data) || data.skyUnlocked is bool)
         && (!('inventory' in data) || (data.inventory is list && data.inventory.size() <= 100 && (data.inventory.size() == 0 || data.inventory[0] is map)))
-        && (!('catchHistory' in data) || (data.catchHistory is list && data.catchHistory.size() <= 10 && (data.catchHistory.size() == 0 || data.catchHistory[0] is map)))
-        && (!('seenRarityTutorials' in data) || (data.seenRarityTutorials is list && data.seenRarityTutorials.size() <= 10 && (data.seenRarityTutorials.size() == 0 || data.seenRarityTutorials[0] is string)))
+        && (!('catchHistory' in data) || (data.catchHistory is list && data.catchHistory.size() <= 50 && (data.catchHistory.size() == 0 || data.catchHistory[0] is map)))
+        && (!('seenRarityTutorials' in data) || (data.seenRarityTutorials is list && data.seenRarityTutorials.size() <= 20 && (data.seenRarityTutorials.size() == 0 || data.seenRarityTutorials[0] is string)))
         && (!('seenUnderworldIntro' in data) || data.seenUnderworldIntro is bool)
         && (!('seenUnderworldMarketIntro' in data) || data.seenUnderworldMarketIntro is bool)
-        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && (!('hasVisitedUnderworld' in data) || data.hasVisitedUnderworld is bool)
+        && (!('cabinUnlocked' in data) || data.cabinUnlocked is bool)
+        && (!('unlockedIslands' in data) || (data.unlockedIslands is list && data.unlockedIslands.size() <= 20 && (data.unlockedIslands.size() == 0 || data.unlockedIslands[0] is string)))
+        && (!('activeIslandId' in data) || (data.activeIslandId is string && data.activeIslandId.size() <= 40))
+        && (!('ownedFurniture' in data) || (data.ownedFurniture is list && data.ownedFurniture.size() <= 200 && (data.ownedFurniture.size() == 0 || data.ownedFurniture[0] is string)))
+        && (!('cabinFurniturePlacements' in data) || (data.cabinFurniturePlacements is list && data.cabinFurniturePlacements.size() <= 100 && (data.cabinFurniturePlacements.size() == 0 || data.cabinFurniturePlacements[0] is map)))
+        && (!('cabinWallPlaques' in data) || (data.cabinWallPlaques is list && data.cabinWallPlaques.size() <= 10 && (data.cabinWallPlaques.size() == 0 || data.cabinWallPlaques[0] is map)))
+        && (!('settings' in data) || (data.settings is map && data.settings.size() <= 15))
+        && (!('lastUpdated' in data) || (data.lastUpdated is number && data.lastUpdated >= 0))
+        && (!('createdAt' in data) || data.createdAt == null || data.createdAt is timestamp || data.createdAt is number)
         && data.updatedAt is timestamp;
     }
 
@@ -248,9 +243,9 @@ service cloud.firestore {
         && data.isAdmin is bool
         && (!data.isAdmin || isAdmin())
         && data.hasOgTitle is bool
-        && (!('bestFishId' in data) || (data.bestFishId is number && data.bestFishId >= 0 && data.bestFishId <= 500))
-        && (!('discoveredCount' in data) || (data.discoveredCount is number && data.discoveredCount >= 0 && data.discoveredCount <= 200))
-        && (!('masteredCount' in data) || (data.masteredCount is number && data.masteredCount >= 0 && data.masteredCount <= 200))
+        && (!('bestFishId' in data) || (data.bestFishId is number && data.bestFishId >= 0 && data.bestFishId <= 1000))
+        && (!('discoveredCount' in data) || (data.discoveredCount is number && data.discoveredCount >= 0 && data.discoveredCount <= 500))
+        && (!('masteredCount' in data) || (data.masteredCount is number && data.masteredCount >= 0 && data.masteredCount <= 500))
         && (!('underworldUnlocked' in data) || data.underworldUnlocked is bool)
         && (!('equippedCosmetics' in data) || (
           data.equippedCosmetics is list
@@ -295,9 +290,9 @@ service cloud.firestore {
         && (!('timeSeconds' in data) || (data.timeSeconds is number && data.timeSeconds >= 0))
         && (!('isAdmin' in data) || (data.isAdmin is bool && (!data.isAdmin || isAdmin())))
         && (!('hasOgTitle' in data) || data.hasOgTitle is bool)
-        && (!('bestFishId' in data) || (data.bestFishId is number && data.bestFishId >= 0 && data.bestFishId <= 500))
-        && (!('discoveredCount' in data) || (data.discoveredCount is number && data.discoveredCount >= 0 && data.discoveredCount <= 200))
-        && (!('masteredCount' in data) || (data.masteredCount is number && data.masteredCount >= 0 && data.masteredCount <= 200))
+        && (!('bestFishId' in data) || (data.bestFishId is number && data.bestFishId >= 0 && data.bestFishId <= 1000))
+        && (!('discoveredCount' in data) || (data.discoveredCount is number && data.discoveredCount >= 0 && data.discoveredCount <= 500))
+        && (!('masteredCount' in data) || (data.masteredCount is number && data.masteredCount >= 0 && data.masteredCount <= 500))
         && (!('underworldUnlocked' in data) || data.underworldUnlocked is bool)
         && (!('equippedCosmetics' in data) || (
           data.equippedCosmetics is list
@@ -350,17 +345,27 @@ service cloud.firestore {
           'luckBoostUntil',
           'luckBoostMultiplier',
           'underworldUnlocked',
+          'skyUnlocked',
           'inventory',
           'catchHistory',
           'seenRarityTutorials',
           'seenUnderworldIntro',
           'seenUnderworldMarketIntro',
+          'hasVisitedUnderworld',
+          'cabinUnlocked',
+          'unlockedIslands',
+          'activeIslandId',
+          'ownedFurniture',
+          'cabinFurniturePlacements',
+          'cabinWallPlaques',
+          'settings',
+          'lastUpdated',
           'updatedAt'
         ])
         && incoming().updatedAt is timestamp
         && (
           !('underworldUnlocked' in existing())
-          || !existing().underworldUnlocked
+          || existing().underworldUnlocked != true
           || incoming().underworldUnlocked == true
           || isAdmin()
           || (incoming().fishCount == 0 && incoming().coins == 0 && incoming().totalCoinsEarned == 0)

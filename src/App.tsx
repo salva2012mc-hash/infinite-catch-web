@@ -39,7 +39,21 @@ import {
   Compass,
   Home,
   ArrowRight,
+  Cloud,
+  Check,
+  Loader2,
+  HardDrive,
 } from 'lucide-react';
+import {
+  buildCloudSnapshotFromDoc,
+  deserializeInventoryFromStorage,
+  formatGoogleAuthError,
+  type PlayerSettingsSnapshot,
+  resolveLocalVsCloudSave,
+  serializeInventoryForStorage,
+  type StoredInventoryEntry,
+  type SyncableSaveSnapshot,
+} from './game/saveSyncLogic';
 import { WorldTravelOverlay } from './components/WorldSwitcher';
 import { ClanEmblemBadge } from './components/ClanEmblemBadge';
 import { FriendsPanel } from './components/FriendsPanel';
@@ -486,6 +500,10 @@ interface SaveData {
   ownedFurniture?: string[];
   cabinFurniturePlacements?: PlacedCabinFurniture[];
   cabinWallPlaques?: PlacedWallPlaque[];
+  inventory?: StoredInventoryEntry[];
+  world?: 'river' | 'underworld';
+  settings?: Partial<PlayerSettingsSnapshot>;
+  lastUpdated?: number;
 }
 
 const LUCK_BOOST_DURATION_MS = 90_000;
@@ -774,13 +792,24 @@ function loadSaveData(): SaveData {
         parsed.luckBoostMultiplier >= 1
           ? Math.min(1000, Math.round(parsed.luckBoostMultiplier * 100) / 100)
           : 2;
-      const resolvedUnderworldUnlocked = resolveUnderworldUnlockedFromLevel10({
-        playerLevel: safeLevelXp.level,
-        claimedLevelRewards: sanitizeClaimedLevelRewards(
-          parsed.claimedLevelRewards
-        ),
-        savedUnderworldUnlocked: Boolean(parsed.underworldUnlocked),
-      });
+      const safeBackpackCapacity = sanitizeBackpackCapacity(parsed.backpackCapacity);
+      const restoredInventory = deserializeInventoryFromStorage(
+        parsed.inventory,
+        safeBackpackCapacity
+      );
+      const maxWeightsWithInventory = mergeMaxFishWeightRecords(
+        maxWeights,
+        extractWeightsFromHistory(history, restoredInventory)
+      );
+      const resolvedUnderworldUnlocked =
+        Boolean(parsed.underworldUnlocked) ||
+        resolveUnderworldUnlockedFromLevel10({
+          playerLevel: safeLevelXp.level,
+          claimedLevelRewards: sanitizeClaimedLevelRewards(
+            parsed.claimedLevelRewards
+          ),
+          savedUnderworldUnlocked: Boolean(parsed.underworldUnlocked),
+        });
       const nowMs = Date.now();
       const rawTimedBoosts: ActiveTimedLuckBoost[] = Array.isArray(parsed.activeTimedLuckBoosts)
         ? parsed.activeTimedLuckBoosts
@@ -788,6 +817,20 @@ function loadSaveData(): SaveData {
           ? [{ id: 'legacy_saved', multiplier: savedLuckMult, expiresAt: savedLuckUntil }]
           : [];
       const resolvedTimedBoosts = resolveActiveTimedLuckBoosts(rawTimedBoosts, nowMs);
+      const savedWorld: 'river' | 'underworld' =
+        resolvedUnderworldUnlocked &&
+        (parsed.world === 'underworld' || parsed.activeIslandId === 'underworld_volcanic')
+          ? 'underworld'
+          : 'river';
+      const savedSettings: Partial<PlayerSettingsSnapshot> = {
+        ...(parsed.settings ?? {}),
+      };
+      const savedLastUpdated =
+        typeof parsed.lastUpdated === 'number' &&
+        Number.isFinite(parsed.lastUpdated) &&
+        parsed.lastUpdated > 0
+          ? Math.round(parsed.lastUpdated)
+          : 0;
       return {
         coins: parsed.coins ?? 0,
         fishCount: parsed.fishCount ?? 0,
@@ -797,7 +840,7 @@ function loadSaveData(): SaveData {
         xp: safeLevelXp.xp,
         totalXp: safeLevelXp.totalXp,
         discoveredFish: discovered,
-        maxFishWeights: maxWeights,
+        maxFishWeights: maxWeightsWithInventory,
         ownedCosmetics: parsed.ownedCosmetics ?? [],
         equippedCosmetics: parsed.equippedCosmetics ?? [],
         googleSignedIn: parsed.googleSignedIn ?? false,
@@ -806,7 +849,7 @@ function loadSaveData(): SaveData {
         friends: (parsed.friends ?? []).filter(
           (f) => Boolean(loadAccountRegistry()[f.username.toLowerCase()])
         ),
-        backpackCapacity: sanitizeBackpackCapacity(parsed.backpackCapacity),
+        backpackCapacity: safeBackpackCapacity,
         lastUsernameChangeAt: parsed.lastUsernameChangeAt ?? 0,
         hasOgTitle: parsed.hasOgTitle ?? false,
         claimedIndexRewards: parsed.claimedIndexRewards ?? {},
@@ -853,6 +896,10 @@ function loadSaveData(): SaveData {
         cabinWallPlaques: Array.isArray(parsed.cabinWallPlaques)
           ? parsed.cabinWallPlaques
           : [],
+        inventory: serializeInventoryForStorage(restoredInventory, safeBackpackCapacity),
+        world: savedWorld,
+        settings: savedSettings,
+        lastUpdated: savedLastUpdated,
       };
     }
   } catch {
@@ -897,6 +944,10 @@ function loadSaveData(): SaveData {
     ownedFurniture: [],
     cabinFurniturePlacements: [],
     cabinWallPlaques: [],
+    inventory: [],
+    world: 'river',
+    settings: {},
+    lastUpdated: 0,
   };
 }
 
@@ -1374,6 +1425,9 @@ export default function App() {
       const saved = localStorage.getItem('infinite_catch_lang');
       if (saved === 'en' || saved === 'es') return saved;
     } catch {}
+    if (initialSave.settings?.lang === 'en' || initialSave.settings?.lang === 'es') {
+      return initialSave.settings.lang;
+    }
     return 'en';
   });
 
@@ -1390,6 +1444,13 @@ export default function App() {
       const saved = localStorage.getItem('infinite_catch_graphics');
       if (saved === 'low' || saved === 'normal' || saved === 'rtx') return saved;
     } catch {}
+    if (
+      initialSave.settings?.graphicsQuality === 'low' ||
+      initialSave.settings?.graphicsQuality === 'normal' ||
+      initialSave.settings?.graphicsQuality === 'rtx'
+    ) {
+      return initialSave.settings.graphicsQuality;
+    }
     return 'normal';
   });
 
@@ -1463,7 +1524,12 @@ export default function App() {
   const [maxFishWeights, setMaxFishWeights] = useState<Record<number, number>>(
     initialSave.maxFishWeights ?? {}
   );
-  const [inventory, setInventory] = useState<CaughtPokemon[]>([]);
+  const [inventory, setInventory] = useState<CaughtPokemon[]>(() =>
+    deserializeInventoryFromStorage(
+      initialSave.inventory,
+      initialSave.backpackCapacity
+    )
+  );
   const inventoryRef = useRef<CaughtPokemon[]>(inventory);
   inventoryRef.current = inventory;
   const [catchHistory, setCatchHistory] = useState<CatchHistoryEntry[]>(
@@ -1740,15 +1806,21 @@ export default function App() {
   const [hasChosenCharacter, setHasChosenCharacter] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('infinite_catch_character_base');
-      return saved === 'chico' || saved === 'chica';
+      if (saved === 'chico' || saved === 'chica') return true;
     } catch {}
-    return false;
+    return Boolean(initialSave.settings?.hasChosenCharacter || initialSave.settings?.characterBase);
   });
   const [characterBase, setCharacterBase] = useState<'chico' | 'chica'>(() => {
     try {
       const saved = localStorage.getItem('infinite_catch_character_base');
       if (saved === 'chico' || saved === 'chica') return saved;
     } catch {}
+    if (
+      initialSave.settings?.characterBase === 'chico' ||
+      initialSave.settings?.characterBase === 'chica'
+    ) {
+      return initialSave.settings.characterBase;
+    }
     return 'chico';
   });
   const [showCharacterSelectorModal, setShowCharacterSelectorModal] = useState<boolean>(false);
@@ -1862,7 +1934,11 @@ export default function App() {
   const [musicVolume, setMusicVolume] = useState<number>(() => sound.musicVolume);
   const [showAudioPopover, setShowAudioPopover] = useState<boolean>(false);
   const [showUpdatesModal, setShowUpdatesModal] = useState<boolean>(() => shouldShowUpdatesModal());
-  const [world, setWorld] = useState<'river' | 'underworld' | 'sky'>('river');
+  const [world, setWorld] = useState<'river' | 'underworld' | 'sky'>(() =>
+    initialSave.world === 'underworld' && initialSave.underworldUnlocked
+      ? 'underworld'
+      : 'river'
+  );
   const [scene, setScene] = useState<'dock' | 'market'>('dock');
   const [walkRequest, setWalkRequest] = useState<{ id: number; target: 'market' | 'dock' | 'cabin' } | null>(null);
   const [isWalkingScene, setIsWalkingScene] = useState<boolean>(false);
@@ -1899,6 +1975,7 @@ export default function App() {
   const [marketFurnitureFilter, setMarketFurnitureFilter] = useState<'all' | 'furniture' | 'gaming' | 'decor' | 'rugs'>('all');
   const [rodsStallTab, setRodsStallTab] = useState<'rods' | 'baits'>('rods');
   const [underworldUnlocked, setUnderworldUnlocked] = useState<boolean>(() =>
+    Boolean(initialSave.underworldUnlocked) ||
     resolveUnderworldUnlockedFromLevel10({
       playerLevel: sanitizeLevelAndXp(
         initialSave.level,
@@ -1937,6 +2014,17 @@ export default function App() {
   const cloudDocExistsRef = useRef<boolean>(false);
   const leaderboardDocExistsRef = useRef<boolean>(false);
   const cloudHydratedUidRef = useRef<string | null>(null);
+  const lastUpdatedRef = useRef<number>(initialSave.lastUpdated ?? 0);
+  const hasHydratedMountRef = useRef<boolean>(false);
+  const isApplyingCloudSyncRef = useRef<boolean>(false);
+  const authSyncSeqRef = useRef<number>(0);
+  const cloudSyncDirtyRef = useRef<boolean>(false);
+  const [saveStatus, setSaveStatus] = useState<
+    'idle' | 'saving' | 'saved_local' | 'saved_cloud' | 'sync_retry'
+  >(() => (initialSave.lastUpdated ? 'saved_local' : 'idle'));
+  const [lastSavedAt, setLastSavedAt] = useState<number>(
+    () => initialSave.lastUpdated ?? 0
+  );
   const adminPanelRef = useRef<HTMLDivElement | null>(null);
   const activePanelRef = useRef<ActivePanel>(activePanel);
   activePanelRef.current = activePanel;
@@ -2021,58 +2109,65 @@ export default function App() {
     }
   }, [activePanel, isCurrentUserAdmin]);
 
-  const buildCloudPayload = useCallback(
-    (uid: string, includeCreatedAt: boolean, allowAdminAvatar: boolean) => {
+  const buildCloudPayloadFromSnapshot = useCallback(
+    (
+      uid: string,
+      snapshot: SyncableSaveSnapshot,
+      includeCreatedAt: boolean,
+      allowAdminAvatar: boolean
+    ) => {
       const cleanDiscovered: Record<string, number> = {};
-      for (const [k, v] of Object.entries(discoveredFish)) {
+      for (const [k, v] of Object.entries(snapshot.discoveredFish)) {
         if (typeof v === 'number' && v >= 0) {
           cleanDiscovered[String(k)] = v;
         }
       }
       const cleanMaxWeights: Record<string, number> = {};
-      for (const [k, v] of Object.entries(maxFishWeights)) {
+      for (const [k, v] of Object.entries(snapshot.maxFishWeights)) {
         if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
           cleanMaxWeights[String(k)] = Number(v.toFixed(2));
         }
       }
       const cleanClaimed: Record<string, boolean> = {};
-      for (const [k, v] of Object.entries(claimedIndexRewards)) {
+      for (const [k, v] of Object.entries(snapshot.claimedIndexRewards)) {
         if (v) {
           cleanClaimed[String(k)] = true;
         }
       }
       const cleanClaimedLevels: Record<string, boolean> = {};
-      for (const [k, v] of Object.entries(claimedLevelRewards)) {
+      for (const [k, v] of Object.entries(snapshot.claimedLevelRewards)) {
         const lvl = Number(k);
         if (v && Number.isInteger(lvl) && lvl >= 1 && lvl <= MAX_PLAYER_LEVEL) {
           cleanClaimedLevels[String(lvl)] = true;
         }
       }
-      const safeCap = sanitizeBackpackCapacity(backpackCapacity);
-      const cleanInventory = clampInventoryToCapacity(inventory, safeCap).map((item) => {
-        const entry: Record<string, unknown> = {
-          uid: String(item.uid),
-          species: {
-            id: item.species.id,
-            name: item.species.name,
-            rarity: item.species.rarity,
-            oneIn: item.species.oneIn,
-            baseValue: item.species.baseValue,
-            spriteColor: item.species.spriteColor,
-            accentColor: item.species.accentColor,
-          },
-          sellValue: Number(item.sellValue) || 0,
-          caughtAt: Number(item.caughtAt) || Date.now(),
-        };
-        if (typeof item.weightKg === 'number' && Number.isFinite(item.weightKg) && item.weightKg > 0) {
-          entry.weightKg = item.weightKg;
+      const safeCap = sanitizeBackpackCapacity(snapshot.backpackCapacity);
+      const cleanInventory = clampInventoryToCapacity(snapshot.inventory, safeCap).map(
+        (item) => {
+          const entry: Record<string, unknown> = {
+            uid: String(item.uid).slice(0, 96),
+            species: {
+              id: item.species.id,
+              name: item.species.name,
+              rarity: item.species.rarity,
+              oneIn: item.species.oneIn,
+              baseValue: item.species.baseValue,
+              spriteColor: item.species.spriteColor,
+              accentColor: item.species.accentColor,
+            },
+            sellValue: Number.isFinite(item.sellValue) ? Math.max(0, Math.round(item.sellValue)) : 0,
+            caughtAt: Number.isFinite(item.caughtAt) ? Math.max(0, Math.round(item.caughtAt)) : Date.now(),
+          };
+          if (typeof item.weightKg === 'number' && Number.isFinite(item.weightKg) && item.weightKg > 0) {
+            entry.weightKg = Math.round(item.weightKg * 100) / 100;
+          }
+          if (typeof item.variantIndex === 'number' && Number.isFinite(item.variantIndex)) {
+            entry.variantIndex = item.variantIndex;
+          }
+          return entry;
         }
-        if (typeof item.variantIndex === 'number') {
-          entry.variantIndex = item.variantIndex;
-        }
-        return entry;
-      });
-      const cleanCatchHistory = catchHistory.slice(0, 10).map((item) => {
+      );
+      const cleanCatchHistory = snapshot.catchHistory.slice(0, 10).map((item) => {
         const entry: Record<string, unknown> = {
           uid: String(item.uid).slice(0, 80),
           fishId: Number(item.fishId) || 0,
@@ -2088,50 +2183,55 @@ export default function App() {
         }
         return entry;
       });
+      const activeLang = snapshot.settings?.lang ?? lang;
       const safeUsername =
-        sanitizePlayerNameWithFallback(username, 'male', lang)
+        sanitizePlayerNameWithFallback(snapshot.username, 'male', activeLang)
           .trim()
           .slice(0, 32) || 'Angler';
-      const rawAvatar = (avatar || '🐟').trim().slice(0, 32) || '🐟';
+      const rawAvatar = (snapshot.avatar || '🐟').trim().slice(0, 32) || '🐟';
       const safeAvatar =
         rawAvatar === 'permadeath_admin' && !allowAdminAvatar ? '🐟' : rawAvatar;
-      const cloudLevelProgress = getLevelProgressFromTotalXp(totalXp);
-      const cleanBaitInv = sanitizeBaitInventory(baitInventory);
+      const cloudLevelProgress = getLevelProgressFromTotalXp(snapshot.totalXp);
+      const cleanBaitInv = sanitizeBaitInventory(snapshot.baitInventory);
       const reconciledCloudBait = reconcileEquippedBait(
         cleanBaitInv,
-        equippedBaitId,
-        activeBaitCharges
+        snapshot.equippedBaitId,
+        snapshot.activeBaitCharges
       );
       const nowMs = Date.now();
       const cloudLuckActive =
-        Number.isFinite(luckBoostUntil) && luckBoostUntil > nowMs;
+        Number.isFinite(snapshot.luckBoostUntil) && snapshot.luckBoostUntil > nowMs;
       const cleanCloudLuckUntil = cloudLuckActive
-        ? Math.max(0, Math.round(luckBoostUntil))
+        ? Math.max(0, Math.round(snapshot.luckBoostUntil))
         : 0;
       const cleanCloudLuckMult =
-        cloudLuckActive && Number.isFinite(customLuckMultiplier)
-          ? Math.max(1, Math.min(1000, Math.round(customLuckMultiplier * 100) / 100))
+        cloudLuckActive && Number.isFinite(snapshot.luckBoostMultiplier)
+          ? Math.max(1, Math.min(1000, Math.round(snapshot.luckBoostMultiplier * 100) / 100))
           : 1;
       const cleanOwnedCosmetics = Array.from(
-        new Set(ownedCosmetics.map(String).filter((s) => s.length > 0))
+        new Set(snapshot.ownedCosmetics.map(String).filter((s) => s.length > 0))
       ).slice(0, 500);
       const cleanEquippedCosmetics = Array.from(
-        new Set(equippedCosmetics.map(String).filter((s) => s.length > 0))
+        new Set(snapshot.equippedCosmetics.map(String).filter((s) => s.length > 0))
       ).slice(0, 50);
       const cleanUnlockedIslands = Array.from(
-        new Set(unlockedIslands.map(String).filter((s) => s.length > 0))
+        new Set(snapshot.unlockedIslands.map(String).filter((s) => s.length > 0))
       ).slice(0, 20);
       const cleanOwnedFurniture = Array.from(
-        new Set(ownedFurniture.map(String).filter((s) => s.length > 0))
+        new Set(snapshot.ownedFurniture.map(String).filter((s) => s.length > 0))
       ).slice(0, 200);
+      const safeCharacterBase = snapshot.settings?.characterBase ?? characterBase;
+      const safeGraphics = snapshot.settings?.graphicsQuality ?? graphicsQuality;
 
       const payload: Record<string, unknown> = {
         ownerUid: uid,
-        coins: Number.isFinite(coins) ? Math.max(0, Math.round(coins)) : 0,
-        fishCount: Number.isFinite(fishCount) ? Math.max(0, Math.round(fishCount)) : 0,
-        totalCoinsEarned: Number.isFinite(totalCoinsEarned) ? Math.max(0, Math.round(totalCoinsEarned)) : 0,
-        playTimeSeconds: Number.isFinite(playTimeSecondsRef.current)
-          ? Math.max(0, Math.round(playTimeSecondsRef.current))
+        coins: Number.isFinite(snapshot.coins) ? Math.max(0, Math.round(snapshot.coins)) : 0,
+        fishCount: Number.isFinite(snapshot.fishCount) ? Math.max(0, Math.round(snapshot.fishCount)) : 0,
+        totalCoinsEarned: Number.isFinite(snapshot.totalCoinsEarned)
+          ? Math.max(0, Math.round(snapshot.totalCoinsEarned))
+          : 0,
+        playTimeSeconds: Number.isFinite(snapshot.playTimeSeconds)
+          ? Math.max(0, Math.round(snapshot.playTimeSeconds))
           : 0,
         level: Math.max(1, Math.min(100, Math.floor(cloudLevelProgress.level) || 1)),
         xp: Math.max(0, Math.min(1_000_000_000, Math.floor(cloudLevelProgress.currentLevelXp) || 0)),
@@ -2142,31 +2242,35 @@ export default function App() {
         equippedCosmetics: cleanEquippedCosmetics,
         username: safeUsername,
         avatar: safeAvatar,
+        characterGender: safeCharacterBase === 'chica' ? 'female' : 'male',
         backpackCapacity: safeCap,
-        lastUsernameChangeAt: Number.isFinite(Number(lastUsernameChangeAt))
-          ? Math.max(0, Number(lastUsernameChangeAt))
+        lastUsernameChangeAt: Number.isFinite(Number(snapshot.lastUsernameChangeAt))
+          ? Math.max(0, Number(snapshot.lastUsernameChangeAt))
           : 0,
-        hasOgTitle: Boolean(hasOgTitle),
+        hasOgTitle: Boolean(snapshot.hasOgTitle),
         claimedIndexRewards: cleanClaimed,
         claimedLevelRewards: cleanClaimedLevels,
         baitInventory: cleanBaitInv,
         equippedBaitId: reconciledCloudBait.equippedBaitId,
-        activeBaitCharges: reconciledCloudBait.activeCharges,
+        activeBaitCharges: Math.max(
+          0,
+          Math.min(9999, Math.floor(reconciledCloudBait.activeCharges) || 0)
+        ),
         luckBoostUntil: cleanCloudLuckUntil,
         luckBoostMultiplier: cleanCloudLuckMult,
-        underworldUnlocked: Boolean(underworldUnlocked),
-        skyUnlocked: Boolean(skyUnlocked),
+        underworldUnlocked: Boolean(snapshot.underworldUnlocked),
+        skyUnlocked: Boolean(snapshot.skyUnlocked),
         inventory: cleanInventory,
         catchHistory: cleanCatchHistory,
-        seenRarityTutorials: sanitizeSeenRarityTutorials(seenRarityTutorials),
-        seenUnderworldIntro: Boolean(seenUnderworldIntro),
-        seenUnderworldMarketIntro: Boolean(seenUnderworldMarketIntro),
-        hasVisitedUnderworld: Boolean(hasVisitedUnderworld || underworldUnlocked),
-        cabinUnlocked: Boolean(cabinUnlocked || underworldUnlocked),
+        seenRarityTutorials: sanitizeSeenRarityTutorials(snapshot.seenRarityTutorials),
+        seenUnderworldIntro: Boolean(snapshot.seenUnderworldIntro),
+        seenUnderworldMarketIntro: Boolean(snapshot.seenUnderworldMarketIntro),
+        hasVisitedUnderworld: Boolean(snapshot.hasVisitedUnderworld || snapshot.underworldUnlocked),
+        cabinUnlocked: Boolean(snapshot.cabinUnlocked || snapshot.underworldUnlocked),
         unlockedIslands: cleanUnlockedIslands,
-        activeIslandId: String(activeIslandId || 'earth_dock').slice(0, 40) || 'earth_dock',
+        activeIslandId: String(snapshot.activeIslandId || 'earth_dock').slice(0, 40) || 'earth_dock',
         ownedFurniture: cleanOwnedFurniture,
-        cabinFurniturePlacements: cabinFurniturePlacements.slice(0, 100).map((p) => {
+        cabinFurniturePlacements: snapshot.cabinFurniturePlacements.slice(0, 100).map((p) => {
           const entry: Record<string, unknown> = {
             instanceId: String(p.instanceId).slice(0, 64),
             furnitureId: String(p.furnitureId).slice(0, 64),
@@ -2185,10 +2289,16 @@ export default function App() {
           }
           return entry;
         }),
-        cabinWallPlaques: cabinWallPlaques.slice(0, 10).map((w) => ({
+        cabinWallPlaques: snapshot.cabinWallPlaques.slice(0, 10).map((w) => ({
           slotId: String(w.slotId).slice(0, 32),
           plaqueId: String(w.plaqueId).slice(0, 48),
         })),
+        settings: {
+          lang: activeLang,
+          graphicsQuality: safeGraphics,
+          characterBase: safeCharacterBase,
+        },
+        lastUpdated: Math.max(0, Math.round(snapshot.lastUpdated || Date.now())),
         updatedAt: serverTimestamp(),
       };
       if (includeCreatedAt) {
@@ -2196,43 +2306,123 @@ export default function App() {
       }
       return payload;
     },
-    [
+    [lang, characterBase, graphicsQuality]
+  );
+
+  const buildLocalSyncSnapshot = useCallback((): SyncableSaveSnapshot => {
+    const lp = getLevelProgressFromTotalXp(totalXpRef.current);
+    const cleanBait = sanitizeBaitInventory(baitInventoryRef.current);
+    const reconciled = reconcileEquippedBait(
+      cleanBait,
+      equippedBaitIdRef.current,
+      activeBaitChargesRef.current
+    );
+    const resolvedBoosts = resolveActiveTimedLuckBoosts(
+      activeTimedLuckBoostsRef.current,
+      Date.now()
+    );
+    const safeWorld: 'river' | 'underworld' =
+      world === 'underworld' && underworldUnlockedRef.current ? 'underworld' : 'river';
+    return {
       coins,
       fishCount,
       totalCoinsEarned,
-      totalXp,
+      playTimeSeconds: Math.max(0, Math.round(playTimeSecondsRef.current)),
+      level: lp.level,
+      xp: lp.currentLevelXp,
+      totalXp: lp.totalXp,
       discoveredFish,
       maxFishWeights,
+      inventory: clampInventoryToCapacity(inventoryRef.current, backpackCapacityRef.current),
+      catchHistory,
       ownedCosmetics,
       equippedCosmetics,
       username,
       avatar,
-      lang,
-      backpackCapacity,
+      backpackCapacity: sanitizeBackpackCapacity(backpackCapacityRef.current),
       lastUsernameChangeAt,
       hasOgTitle,
       claimedIndexRewards,
       claimedLevelRewards,
-      baitInventory,
-      equippedBaitId,
-      activeBaitCharges,
-      luckBoostUntil,
-      customLuckMultiplier,
-      underworldUnlocked,
-      skyUnlocked,
-      inventory,
-      catchHistory,
-      seenRarityTutorials,
+      baitInventory: cleanBait,
+      equippedBaitId: reconciled.equippedBaitId,
+      activeBaitCharges: reconciled.activeCharges,
+      luckBoostUntil: resolvedBoosts.maxExpiresAt,
+      luckBoostMultiplier:
+        resolvedBoosts.combinedTimedMultiplier > 1
+          ? resolvedBoosts.combinedTimedMultiplier
+          : customLuckMultiplierRef.current,
+      activeTimedLuckBoosts: resolvedBoosts.activeBoosts,
+      underworldUnlocked: Boolean(underworldUnlockedRef.current),
+      skyUnlocked: Boolean(skyUnlockedRef.current),
+      seenRarityTutorials: sanitizeSeenRarityTutorials(seenRarityTutorials),
       seenUnderworldIntro,
       seenUnderworldMarketIntro,
-      hasVisitedUnderworld,
-      cabinUnlocked,
+      hasVisitedUnderworld: Boolean(hasVisitedUnderworld || underworldUnlockedRef.current),
+      cabinUnlocked: Boolean(cabinUnlocked || underworldUnlockedRef.current),
       unlockedIslands,
       activeIslandId,
+      world: safeWorld,
       ownedFurniture,
       cabinFurniturePlacements,
       cabinWallPlaques,
-    ]
+      settings: {
+        lang,
+        graphicsQuality,
+        characterBase,
+        hasChosenCharacter,
+      },
+      lastUpdated: Math.max(0, Math.round(lastUpdatedRef.current || 0)),
+    };
+  }, [
+    coins,
+    fishCount,
+    totalCoinsEarned,
+    totalXp,
+    discoveredFish,
+    maxFishWeights,
+    inventory,
+    catchHistory,
+    ownedCosmetics,
+    equippedCosmetics,
+    username,
+    avatar,
+    backpackCapacity,
+    lastUsernameChangeAt,
+    hasOgTitle,
+    claimedIndexRewards,
+    claimedLevelRewards,
+    baitInventory,
+    equippedBaitId,
+    activeBaitCharges,
+    luckBoostUntil,
+    customLuckMultiplier,
+    activeTimedLuckBoosts,
+    underworldUnlocked,
+    skyUnlocked,
+    seenRarityTutorials,
+    seenUnderworldIntro,
+    seenUnderworldMarketIntro,
+    hasVisitedUnderworld,
+    cabinUnlocked,
+    unlockedIslands,
+    activeIslandId,
+    world,
+    ownedFurniture,
+    cabinFurniturePlacements,
+    cabinWallPlaques,
+    lang,
+    graphicsQuality,
+    characterBase,
+    hasChosenCharacter,
+  ]);
+
+  const buildCloudPayload = useCallback(
+    (uid: string, includeCreatedAt: boolean, allowAdminAvatar: boolean) => {
+      const snap = buildLocalSyncSnapshot();
+      return buildCloudPayloadFromSnapshot(uid, snap, includeCreatedAt, allowAdminAvatar);
+    },
+    [buildLocalSyncSnapshot, buildCloudPayloadFromSnapshot]
   );
 
   const buildLeaderboardPayload = useCallback(
@@ -2290,13 +2480,625 @@ export default function App() {
     ]
   );
 
+  const buildLocalSyncSnapshotRef = useRef(buildLocalSyncSnapshot);
+  buildLocalSyncSnapshotRef.current = buildLocalSyncSnapshot;
+  const buildCloudPayloadFromSnapshotRef = useRef(buildCloudPayloadFromSnapshot);
+  buildCloudPayloadFromSnapshotRef.current = buildCloudPayloadFromSnapshot;
   const buildCloudPayloadRef = useRef(buildCloudPayload);
   buildCloudPayloadRef.current = buildCloudPayload;
   const buildLeaderboardPayloadRef = useRef(buildLeaderboardPayload);
   buildLeaderboardPayloadRef.current = buildLeaderboardPayload;
 
+  const persistSnapshotToLocalStorage = useCallback(
+    (snapshot: SyncableSaveSnapshot, isSignedInFlag: boolean) => {
+      try {
+        const safeCap = sanitizeBackpackCapacity(snapshot.backpackCapacity);
+        const data: SaveData = {
+          coins: snapshot.coins,
+          fishCount: snapshot.fishCount,
+          totalCoinsEarned: snapshot.totalCoinsEarned,
+          playTimeSeconds: Math.max(0, Math.round(snapshot.playTimeSeconds)),
+          level: snapshot.level,
+          xp: snapshot.xp,
+          totalXp: snapshot.totalXp,
+          discoveredFish: snapshot.discoveredFish,
+          maxFishWeights: snapshot.maxFishWeights,
+          ownedCosmetics: snapshot.ownedCosmetics,
+          equippedCosmetics: snapshot.equippedCosmetics,
+          googleSignedIn: isSignedInFlag,
+          username: snapshot.username,
+          avatar: snapshot.avatar,
+          friends,
+          backpackCapacity: safeCap,
+          lastUsernameChangeAt: snapshot.lastUsernameChangeAt,
+          hasOgTitle: snapshot.hasOgTitle,
+          claimedIndexRewards: snapshot.claimedIndexRewards,
+          claimedLevelRewards: snapshot.claimedLevelRewards,
+          baitInventory: snapshot.baitInventory,
+          equippedBaitId: snapshot.equippedBaitId,
+          activeBaitCharges: snapshot.activeBaitCharges,
+          luckBoostUntil: snapshot.luckBoostUntil,
+          luckBoostMultiplier: snapshot.luckBoostMultiplier,
+          activeTimedLuckBoosts: snapshot.activeTimedLuckBoosts,
+          underworldUnlocked: snapshot.underworldUnlocked,
+          skyUnlocked: snapshot.skyUnlocked,
+          catchHistory: snapshot.catchHistory,
+          seenRarityTutorials: snapshot.seenRarityTutorials,
+          seenUnderworldIntro: snapshot.seenUnderworldIntro,
+          seenUnderworldMarketIntro: snapshot.seenUnderworldMarketIntro,
+          hasVisitedUnderworld: snapshot.hasVisitedUnderworld,
+          cabinUnlocked: snapshot.cabinUnlocked,
+          unlockedIslands: snapshot.unlockedIslands,
+          activeIslandId: snapshot.activeIslandId,
+          ownedFurniture: snapshot.ownedFurniture,
+          cabinFurniturePlacements: snapshot.cabinFurniturePlacements,
+          cabinWallPlaques: snapshot.cabinWallPlaques,
+          inventory: serializeInventoryForStorage(snapshot.inventory, safeCap),
+          world: snapshot.world,
+          settings: snapshot.settings,
+          lastUpdated: Math.max(0, Math.round(snapshot.lastUpdated || Date.now())),
+        };
+        localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+        saveSeenRarityTutorialsToStorage(snapshot.seenRarityTutorials);
+        saveUnderworldGuideSeen('underworld', snapshot.seenUnderworldIntro);
+        saveUnderworldGuideSeen('underworld_market', snapshot.seenUnderworldMarketIntro);
+        localStorage.setItem(
+          'ice_fishing_underworld_unlocked',
+          snapshot.underworldUnlocked ? '1' : '0'
+        );
+        localStorage.setItem(
+          'infinite_catch_sky_unlocked',
+          snapshot.skyUnlocked ? '1' : '0'
+        );
+        if (snapshot.settings?.lang === 'en' || snapshot.settings?.lang === 'es') {
+          localStorage.setItem('infinite_catch_lang', snapshot.settings.lang);
+        }
+        if (
+          snapshot.settings?.graphicsQuality === 'low' ||
+          snapshot.settings?.graphicsQuality === 'normal' ||
+          snapshot.settings?.graphicsQuality === 'rtx'
+        ) {
+          localStorage.setItem('infinite_catch_graphics', snapshot.settings.graphicsQuality);
+        }
+        if (
+          snapshot.settings?.characterBase === 'chico' ||
+          snapshot.settings?.characterBase === 'chica'
+        ) {
+          localStorage.setItem(
+            'infinite_catch_character_base',
+            snapshot.settings.characterBase
+          );
+        }
+      } catch {
+        // ignore storage quota/privacy errors
+      }
+    },
+    [friends]
+  );
+
+  const persistSnapshotToLocalStorageRef = useRef(persistSnapshotToLocalStorage);
+  persistSnapshotToLocalStorageRef.current = persistSnapshotToLocalStorage;
+
+  const applyResolvedSnapshotToState = useCallback(
+    (resolved: SyncableSaveSnapshot, userIsAdmin: boolean, isSignedInFlag: boolean) => {
+      isApplyingCloudSyncRef.current = true;
+      lastUpdatedRef.current = Math.max(0, Math.round(resolved.lastUpdated || Date.now()));
+
+      setCoins(resolved.coins);
+      setFishCount(resolved.fishCount);
+      luckChestTriggeredRef.current = Math.floor(resolved.fishCount / 100) * 100;
+      fishingStateRef.current = {
+        ...fishingStateRef.current,
+        fishCount: resolved.fishCount,
+      };
+      setTotalCoinsEarned(resolved.totalCoinsEarned);
+      setPlayTimeExact(resolved.playTimeSeconds);
+      totalXpRef.current = resolved.totalXp;
+      setTotalXp(resolved.totalXp);
+      setDiscoveredFish(resolved.discoveredFish);
+      setMaxFishWeights(resolved.maxFishWeights);
+      const safeCap = applyBackpackCapacity(resolved.backpackCapacity);
+      applyInventory(clampInventoryToCapacity(resolved.inventory, safeCap));
+      setCatchHistory(resolved.catchHistory);
+      setOwnedCosmetics(resolved.ownedCosmetics);
+      setEquippedCosmetics(sanitizeEquippedCosmetics(resolved.equippedCosmetics));
+      const cleanName = sanitizePlayerNameWithFallback(
+        resolved.username,
+        'male',
+        resolved.settings?.lang ?? lang
+      );
+      setUsername(cleanName);
+      setUsernameDraft(cleanName);
+      const safeAvatar =
+        resolved.avatar === 'permadeath_admin' && !userIsAdmin ? '🐟' : resolved.avatar;
+      setAvatar(safeAvatar);
+      setLastUsernameChangeAt(resolved.lastUsernameChangeAt);
+      setHasOgTitle(resolved.hasOgTitle);
+      setClaimedIndexRewards(resolved.claimedIndexRewards);
+      setClaimedLevelRewards(resolved.claimedLevelRewards);
+      baitInventoryRef.current = resolved.baitInventory;
+      setBaitInventory(resolved.baitInventory);
+      equippedBaitIdRef.current = resolved.equippedBaitId;
+      setEquippedBaitId(resolved.equippedBaitId);
+      activeBaitChargesRef.current = resolved.activeBaitCharges;
+      setActiveBaitCharges(resolved.activeBaitCharges);
+
+      if (resolved.luckBoostUntil > Date.now()) {
+        luckBoostUntilRef.current = resolved.luckBoostUntil;
+        customLuckMultiplierRef.current = resolved.luckBoostMultiplier;
+        setLuckBoostUntil(resolved.luckBoostUntil);
+        setCustomLuckMultiplier(resolved.luckBoostMultiplier);
+        setActiveTimedLuckBoosts(resolved.activeTimedLuckBoosts);
+        setLuckNowMs(Date.now());
+        try {
+          localStorage.setItem(
+            'infinite_catch_custom_luck_mult',
+            String(resolved.luckBoostMultiplier)
+          );
+          localStorage.setItem(
+            'infinite_catch_luck_boost_until',
+            String(resolved.luckBoostUntil)
+          );
+        } catch {
+          // ignore
+        }
+      }
+
+      setSeenRarityTutorials(resolved.seenRarityTutorials);
+      setSeenUnderworldIntro(resolved.seenUnderworldIntro);
+      setSeenUnderworldMarketIntro(resolved.seenUnderworldMarketIntro);
+      underworldUnlockedRef.current = resolved.underworldUnlocked;
+      setUnderworldUnlocked(resolved.underworldUnlocked);
+      skyUnlockedRef.current = resolved.skyUnlocked;
+      setSkyUnlocked(resolved.skyUnlocked);
+      setHasVisitedUnderworld(resolved.hasVisitedUnderworld);
+      setCabinUnlocked(resolved.cabinUnlocked);
+      setUnlockedIslands(resolved.unlockedIslands);
+      setActiveIslandId(resolved.activeIslandId);
+      setWorld(resolved.world === 'underworld' && resolved.underworldUnlocked ? 'underworld' : 'river');
+      setOwnedFurniture(resolved.ownedFurniture);
+      setCabinFurniturePlacements(resolved.cabinFurniturePlacements);
+      setCabinWallPlaques(resolved.cabinWallPlaques);
+
+      if (resolved.settings?.lang === 'en' || resolved.settings?.lang === 'es') {
+        setLang(resolved.settings.lang);
+      }
+      if (
+        resolved.settings?.graphicsQuality === 'low' ||
+        resolved.settings?.graphicsQuality === 'normal' ||
+        resolved.settings?.graphicsQuality === 'rtx'
+      ) {
+        setGraphicsQuality(resolved.settings.graphicsQuality);
+      }
+      if (
+        resolved.settings?.characterBase === 'chico' ||
+        resolved.settings?.characterBase === 'chica'
+      ) {
+        setCharacterBase(resolved.settings.characterBase);
+        setHasChosenCharacter(true);
+      }
+
+      persistSnapshotToLocalStorageRef.current(resolved, isSignedInFlag);
+      setLastSavedAt(lastUpdatedRef.current);
+    },
+    [applyBackpackCapacity, applyInventory, lang, setPlayTimeExact]
+  );
+
+  const applyResolvedSnapshotToStateRef = useRef(applyResolvedSnapshotToState);
+  applyResolvedSnapshotToStateRef.current = applyResolvedSnapshotToState;
+
+  const writePlayerSaveToCloud = useCallback(
+    async (
+      uid: string,
+      allowAdmin: boolean,
+      snapshotOverride?: SyncableSaveSnapshot
+    ): Promise<boolean> => {
+      const savePath = `playerSaves/${uid}`;
+      const saveRef = doc(db, 'playerSaves', uid);
+      const snapshot = snapshotOverride ?? buildLocalSyncSnapshotRef.current();
+      const attemptCreate = !cloudDocExistsRef.current;
+      const writeTargetUpdatedAt = Math.max(
+        lastUpdatedRef.current,
+        snapshot.lastUpdated || 0
+      );
+
+      try {
+        if (attemptCreate) {
+          const payload = buildCloudPayloadFromSnapshotRef.current(
+            uid,
+            snapshot,
+            true,
+            allowAdmin
+          );
+          await setDoc(saveRef, payload);
+          cloudDocExistsRef.current = true;
+        } else {
+          const payload = buildCloudPayloadFromSnapshotRef.current(
+            uid,
+            snapshot,
+            false,
+            allowAdmin
+          );
+          delete payload.ownerUid;
+          try {
+            await updateDoc(saveRef, payload);
+          } catch (updateErr) {
+            const code =
+              typeof updateErr === 'object' && updateErr !== null && 'code' in updateErr
+                ? String((updateErr as { code?: string }).code)
+                : '';
+            const msg = updateErr instanceof Error ? updateErr.message : String(updateErr);
+            if (code === 'not-found' || msg.toLowerCase().includes('no document to update')) {
+              const createPayload = buildCloudPayloadFromSnapshotRef.current(
+                uid,
+                snapshot,
+                true,
+                allowAdmin
+              );
+              await setDoc(saveRef, createPayload);
+              cloudDocExistsRef.current = true;
+            } else {
+              throw updateErr;
+            }
+          }
+        }
+        if (lastUpdatedRef.current <= writeTargetUpdatedAt) {
+          cloudSyncDirtyRef.current = false;
+          setSaveStatus('saved_cloud');
+          setLastSavedAt(Date.now());
+        }
+        return true;
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (
+          msg.toLowerCase().includes('permission') ||
+          msg.toLowerCase().includes('insufficient')
+        ) {
+          try {
+            handleFirestoreError(
+              error,
+              attemptCreate ? OperationType.CREATE : OperationType.UPDATE,
+              savePath
+            );
+          } catch {
+            // Structured error already logged by handleFirestoreError; keep gameplay uninterrupted
+          }
+        }
+        setSaveStatus('sync_retry');
+        return false;
+      }
+    },
+    []
+  );
+
+  const writePlayerSaveToCloudRef = useRef(writePlayerSaveToCloud);
+  writePlayerSaveToCloudRef.current = writePlayerSaveToCloud;
+
+  const writeLeaderboardToCloud = useCallback(
+    async (
+      uid: string,
+      allowAdmin: boolean,
+      snapshotOverride?: SyncableSaveSnapshot
+    ): Promise<void> => {
+      const lbPath = `leaderboard/${uid}`;
+      const lbRef = doc(db, 'leaderboard', uid);
+      try {
+        let lbPayload: Record<string, unknown>;
+        if (snapshotOverride) {
+          const safeName = (snapshotOverride.username || 'Angler').trim().slice(0, 32) || 'Angler';
+          const rawAv = (snapshotOverride.avatar || '🐟').trim().slice(0, 32) || '🐟';
+          const safeAv = rawAv === 'permadeath_admin' && !allowAdmin ? '🐟' : rawAv;
+          const bestFish = getBestFishFromDiscovered(snapshotOverride.discoveredFish);
+          const discoveredCount = ALL_FISH.filter(
+            (f) => (snapshotOverride.discoveredFish[f.id] ?? 0) > 0
+          ).length;
+          const masteredCount = ALL_FISH.filter(
+            (f) => (snapshotOverride.discoveredFish[f.id] ?? 0) >= 50
+          ).length;
+          lbPayload = {
+            ownerUid: uid,
+            username: safeName,
+            usernameLower: safeName.toLowerCase(),
+            avatar: safeAv,
+            catches: Math.max(0, Math.round(snapshotOverride.fishCount)),
+            money: Math.max(0, Math.round(snapshotOverride.totalCoinsEarned)),
+            timeSeconds: Math.max(0, Math.round(snapshotOverride.playTimeSeconds)),
+            isAdmin: Boolean(allowAdmin),
+            hasOgTitle: Boolean(snapshotOverride.hasOgTitle),
+            bestFishId: bestFish ? bestFish.id : 0,
+            discoveredCount,
+            masteredCount,
+            underworldUnlocked: Boolean(snapshotOverride.underworldUnlocked),
+            equippedCosmetics: sanitizeEquippedCosmetics(snapshotOverride.equippedCosmetics),
+            clanId: myClan?.id ?? myClanId ?? null,
+            clanName: myClan?.name ?? '',
+            clanIconId: myClan?.iconId ?? '',
+            updatedAt: serverTimestamp(),
+          };
+        } else {
+          lbPayload = buildLeaderboardPayloadRef.current(
+            uid,
+            !leaderboardDocExistsRef.current,
+            allowAdmin
+          );
+        }
+
+        if (leaderboardDocExistsRef.current) {
+          const updatePayload = { ...lbPayload };
+          delete updatePayload.ownerUid;
+          delete updatePayload.createdAt;
+          try {
+            await updateDoc(lbRef, updatePayload);
+          } catch (updateErr) {
+            const code =
+              typeof updateErr === 'object' && updateErr !== null && 'code' in updateErr
+                ? String((updateErr as { code?: string }).code)
+                : '';
+            const msg = updateErr instanceof Error ? updateErr.message : String(updateErr);
+            if (code === 'not-found' || msg.toLowerCase().includes('no document to update')) {
+              await setDoc(lbRef, {
+                ...lbPayload,
+                ownerUid: uid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              leaderboardDocExistsRef.current = true;
+            } else {
+              throw updateErr;
+            }
+          }
+        } else {
+          await setDoc(lbRef, {
+            ...lbPayload,
+            ownerUid: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          leaderboardDocExistsRef.current = true;
+        }
+      } catch (lbError) {
+        const lbMsg = lbError instanceof Error ? lbError.message : String(lbError);
+        if (
+          lbMsg.toLowerCase().includes('permission') ||
+          lbMsg.toLowerCase().includes('insufficient')
+        ) {
+          try {
+            handleFirestoreError(
+              lbError,
+              leaderboardDocExistsRef.current
+                ? OperationType.UPDATE
+                : OperationType.CREATE,
+              lbPath
+            );
+          } catch {
+            // Structured error already logged
+          }
+        }
+      }
+    },
+    [myClan?.id, myClan?.name, myClan?.iconId, myClanId]
+  );
+
+  const writeLeaderboardToCloudRef = useRef(writeLeaderboardToCloud);
+  writeLeaderboardToCloudRef.current = writeLeaderboardToCloud;
+
   useEffect(() => {
+    let onlineRetryCleanup: (() => void) | null = null;
+
+    const runCloudSyncForUser = async (user: User, syncSeq: number) => {
+      const userIsAdmin = Boolean(
+        user.emailVerified && user.email?.toLowerCase() === ADMIN_EMAIL
+      );
+      const savePath = `playerSaves/${user.uid}`;
+      const saveRef = doc(db, 'playerSaves', user.uid);
+      const lbRef = doc(db, 'leaderboard', user.uid);
+
+      // Always read the FRESH live local state (never stale mount-time closure)
+      const localSnapshot = buildLocalSyncSnapshotRef.current();
+      let resolvedSnapshot: SyncableSaveSnapshot = localSnapshot;
+      let cloudSaveSynced = false;
+
+      setSaveStatus('saving');
+
+      try {
+        const snap = await getDoc(saveRef);
+        if (authSyncSeqRef.current !== syncSeq) return;
+
+        if (snap.exists()) {
+          cloudDocExistsRef.current = true;
+          const rawCloudData = snap.data() as Record<string, unknown>;
+          const cloudSnapshot = buildCloudSnapshotFromDoc(
+            rawCloudData,
+            localSnapshot,
+            userIsAdmin
+          );
+
+          // Special legacy account check
+          if (
+            user.email?.toLowerCase() === 'push0to70k@gmail.com' &&
+            !cloudSnapshot.claimedLevelRewards[10]
+          ) {
+            cloudSnapshot.underworldUnlocked = false;
+          }
+
+          const resolution = resolveLocalVsCloudSave(localSnapshot, cloudSnapshot);
+          resolvedSnapshot = resolution.resolved;
+
+          // If local won and username is still default, adopt Google display name cleanly
+          if (
+            (resolution.winner === 'local' || resolution.winner === 'merged_local') &&
+            (resolvedSnapshot.username === 'Pescador' || resolvedSnapshot.username === 'Angler') &&
+            user.displayName?.trim()
+          ) {
+            const googleName = sanitizePlayerNameWithFallback(
+              user.displayName,
+              'male',
+              resolvedSnapshot.settings?.lang ?? lang
+            );
+            resolvedSnapshot = { ...resolvedSnapshot, username: googleName };
+            setUsername(googleName);
+            setUsernameDraft(googleName);
+          }
+
+          if (resolution.shouldApplyToLocal) {
+            applyResolvedSnapshotToStateRef.current(resolvedSnapshot, userIsAdmin, true);
+          } else {
+            lastUpdatedRef.current = Math.max(
+              lastUpdatedRef.current,
+              resolvedSnapshot.lastUpdated
+            );
+            persistSnapshotToLocalStorageRef.current(resolvedSnapshot, true);
+          }
+
+          if (resolution.shouldUploadToCloud) {
+            await writePlayerSaveToCloudRef.current(
+              user.uid,
+              userIsAdmin,
+              resolvedSnapshot
+            );
+          } else {
+            cloudSyncDirtyRef.current = false;
+            setSaveStatus('saved_cloud');
+            setLastSavedAt(Date.now());
+          }
+        } else {
+          // No cloud document yet -> preserve ALL local progress and upload it safely
+          cloudDocExistsRef.current = false;
+          resolvedSnapshot = {
+            ...localSnapshot,
+            lastUpdated: Math.max(localSnapshot.lastUpdated || 0, Date.now()),
+          };
+          if (
+            (resolvedSnapshot.username === 'Pescador' ||
+              resolvedSnapshot.username === 'Angler') &&
+            user.displayName?.trim()
+          ) {
+            const googleName = sanitizePlayerNameWithFallback(
+              user.displayName,
+              'male',
+              resolvedSnapshot.settings?.lang ?? lang
+            );
+            resolvedSnapshot = { ...resolvedSnapshot, username: googleName };
+            setUsername(googleName);
+            setUsernameDraft(googleName);
+          }
+          lastUpdatedRef.current = resolvedSnapshot.lastUpdated;
+          persistSnapshotToLocalStorageRef.current(resolvedSnapshot, true);
+          await writePlayerSaveToCloudRef.current(
+            user.uid,
+            userIsAdmin,
+            resolvedSnapshot
+          );
+        }
+
+        if (authSyncSeqRef.current !== syncSeq) return;
+
+        // Reconcile tutorial flags against the resolved account progress
+        let doneNew = false;
+        let doneLegacy = false;
+        try {
+          doneNew = Boolean(localStorage.getItem(TUTORIAL_STORAGE_KEY));
+          doneLegacy = Boolean(localStorage.getItem('infinite_catch_tutorial_done'));
+        } catch {
+          // ignore
+        }
+        const resolvedTutorialStep = resolveInitialTutorialStep({
+          tutorialDoneFlag: doneNew,
+          legacyTutorialDoneFlag: doneLegacy,
+          accountProgress: {
+            fishCount: resolvedSnapshot.fishCount,
+            totalCoinsEarned: resolvedSnapshot.totalCoinsEarned,
+            coins: resolvedSnapshot.coins,
+            playTimeSeconds: resolvedSnapshot.playTimeSeconds,
+            discoveredFish: resolvedSnapshot.discoveredFish,
+            ownedCosmetics: resolvedSnapshot.ownedCosmetics,
+            inventoryLength: resolvedSnapshot.inventory.length,
+            catchHistoryLength: resolvedSnapshot.catchHistory.length,
+            hasOgTitle: resolvedSnapshot.hasOgTitle,
+            underworldUnlocked: resolvedSnapshot.underworldUnlocked,
+          },
+        });
+        setTutorialStep(resolvedTutorialStep);
+        if (resolvedTutorialStep === 0) {
+          setMinigameTutorialDone(true);
+          try {
+            localStorage.setItem(TUTORIAL_STORAGE_KEY, '1');
+            localStorage.setItem(MINIGAME_TUTORIAL_STORAGE_KEY, '1');
+          } catch {
+            // ignore
+          }
+        }
+
+        cloudSaveSynced = true;
+      } catch (error) {
+        if (authSyncSeqRef.current !== syncSeq) return;
+        const msg = error instanceof Error ? error.message : String(error);
+        if (
+          msg.toLowerCase().includes('permission') ||
+          msg.toLowerCase().includes('insufficient')
+        ) {
+          try {
+            handleFirestoreError(error, OperationType.GET, savePath);
+          } catch {
+            // Structured error already logged; keep local progress safe
+          }
+        }
+        setSaveStatus('sync_retry');
+        // Retry automatically when browser reconnects online
+        if (typeof window !== 'undefined') {
+          const retryOnOnline = () => {
+            if (authSyncSeqRef.current === syncSeq && auth.currentUser?.uid === user.uid) {
+              void runCloudSyncForUser(user, syncSeq);
+            }
+          };
+          window.addEventListener('online', retryOnOnline, { once: true });
+          onlineRetryCleanup = () => window.removeEventListener('online', retryOnOnline);
+        }
+      }
+
+      if (!cloudSaveSynced || authSyncSeqRef.current !== syncSeq) {
+        return;
+      }
+
+      // Mark hydrated BEFORE leaderboard sync so cloud progress saving is immediately active
+      cloudHydratedUidRef.current = user.uid;
+      if (cloudSyncDirtyRef.current) {
+        await writePlayerSaveToCloudRef.current(user.uid, userIsAdmin);
+        if (authSyncSeqRef.current !== syncSeq) return;
+      }
+
+      // Ensure public leaderboard entry exists and reflects resolved progress
+      try {
+        const lbSnap = await getDoc(lbRef);
+        if (authSyncSeqRef.current !== syncSeq) return;
+        if (lbSnap.exists()) {
+          leaderboardDocExistsRef.current = true;
+          const lbData = lbSnap.data();
+          if (typeof lbData.clanId === 'string' && lbData.clanId.trim()) {
+            setMyClanId(lbData.clanId.trim());
+          } else {
+            setMyClanId(null);
+          }
+        } else {
+          leaderboardDocExistsRef.current = false;
+          setMyClanId(null);
+        }
+        await writeLeaderboardToCloudRef.current(user.uid, userIsAdmin, resolvedSnapshot);
+      } catch {
+        // Non-fatal leaderboard read failure; save remains hydrated and intact
+      }
+    };
+
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      const syncSeq = ++authSyncSeqRef.current;
+      if (onlineRetryCleanup) {
+        onlineRetryCleanup();
+        onlineRetryCleanup = null;
+      }
+
+      // Always clear any lingering Google Sign-In loading state when auth resolves
+      setAuthLoading(false);
+
       if (!user) {
         setFirebaseUser(null);
         setGoogleSignedIn(false);
@@ -2308,6 +3110,7 @@ export default function App() {
         setMyClanId(null);
         setMyClan(null);
         setMyClanMembers([]);
+        setSaveStatus((prev) => (prev === 'saved_cloud' ? 'saved_local' : prev));
         return;
       }
 
@@ -2315,602 +3118,24 @@ export default function App() {
       setGoogleSignedIn(true);
       setAuthError('');
 
-      const userIsAdmin = Boolean(
-        user.emailVerified && user.email?.toLowerCase() === ADMIN_EMAIL
-      );
-
-      const savePath = `playerSaves/${user.uid}`;
-      const saveRef = doc(db, 'playerSaves', user.uid);
-      const lbPath = `leaderboard/${user.uid}`;
-      const lbRef = doc(db, 'leaderboard', user.uid);
-
-      let cloudSaveSynced = false;
-      let syncedUsername =
-        (username || 'Angler').trim().slice(0, 32) || 'Angler';
-      let syncedAvatar = avatar || '🐟';
-      let syncedCatches = fishCount;
-      let syncedMoney = totalCoinsEarned;
-      let syncedTime = playTimeSecondsRef.current;
-      let syncedHasOg = hasOgTitle;
-
-      let syncedBestFishId = getBestFishFromDiscovered(discoveredFish)?.id ?? 0;
-      let syncedDiscoveredCount = ALL_FISH.filter(
-        (f) => (discoveredFish[f.id] ?? 0) > 0
-      ).length;
-      let syncedMasteredCount = ALL_FISH.filter(
-        (f) => (discoveredFish[f.id] ?? 0) >= 50
-      ).length;
-      let syncedUnderworld = Boolean(underworldUnlockedRef.current);
-      let syncedEquippedCosmetics = sanitizeEquippedCosmetics(equippedCosmetics);
-
-      try {
-        const snap = await getDoc(saveRef);
-
-        if (snap.exists()) {
-          const data = snap.data();
-          cloudDocExistsRef.current = true;
-          if (typeof data.coins === 'number') setCoins(data.coins);
-          if (typeof data.fishCount === 'number') {
-            setFishCount(data.fishCount);
-            syncedCatches = data.fishCount;
-            luckChestTriggeredRef.current = Math.floor(data.fishCount / 100) * 100;
-            fishingStateRef.current = {
-              ...fishingStateRef.current,
-              fishCount: data.fishCount,
-            };
-          }
-          if (typeof data.totalCoinsEarned === 'number') {
-            setTotalCoinsEarned(data.totalCoinsEarned);
-            syncedMoney = data.totalCoinsEarned;
-          }
-          if (typeof data.playTimeSeconds === 'number') {
-            setPlayTimeExact(data.playTimeSeconds);
-            syncedTime = data.playTimeSeconds;
-          }
-          if (
-            typeof data.totalXp === 'number' ||
-            typeof data.level === 'number' ||
-            typeof data.xp === 'number'
-          ) {
-            const cloudLevel = sanitizeLevelAndXp(
-              data.level,
-              data.xp,
-              data.totalXp
-            );
-            totalXpRef.current = cloudLevel.totalXp;
-            setTotalXp(cloudLevel.totalXp);
-          }
-          let parsedDiscovered: Record<number, number> | undefined;
-          if (data.discoveredFish && typeof data.discoveredFish === 'object') {
-            parsedDiscovered = {};
-            for (const [k, v] of Object.entries(
-              data.discoveredFish as Record<string, unknown>
-            )) {
-              if (typeof v === 'number') parsedDiscovered[Number(k)] = v;
-            }
-            setDiscoveredFish(parsedDiscovered);
-            syncedBestFishId = getBestFishFromDiscovered(parsedDiscovered)?.id ?? 0;
-            syncedDiscoveredCount = ALL_FISH.filter(
-              (f) => (parsedDiscovered?.[f.id] ?? 0) > 0
-            ).length;
-            syncedMasteredCount = ALL_FISH.filter(
-              (f) => (parsedDiscovered?.[f.id] ?? 0) >= 50
-            ).length;
-          }
-          if (Array.isArray(data.ownedCosmetics)) {
-            setOwnedCosmetics(data.ownedCosmetics.map(String));
-          }
-          if (Array.isArray(data.equippedCosmetics)) {
-            const loadedEquipped = sanitizeEquippedCosmetics(
-              data.equippedCosmetics
-            );
-            setEquippedCosmetics(loadedEquipped);
-            syncedEquippedCosmetics = loadedEquipped;
-          }
-          if (typeof data.username === 'string' && data.username.trim()) {
-            const cleanCloudName = sanitizePlayerNameWithFallback(
-              data.username,
-              'male',
-              lang
-            );
-            setUsername(cleanCloudName);
-            setUsernameDraft(cleanCloudName);
-            syncedUsername = cleanCloudName.slice(0, 32) || 'Angler';
-          }
-          if (typeof data.avatar === 'string' && data.avatar.trim()) {
-            const safeLoadedAvatar =
-              data.avatar === 'permadeath_admin' && !userIsAdmin
-                ? '🐟'
-                : data.avatar;
-            setAvatar(safeLoadedAvatar);
-            syncedAvatar = safeLoadedAvatar;
-          }
-          const resolvedCapacity =
-            typeof data.backpackCapacity === 'number'
-              ? applyBackpackCapacity(data.backpackCapacity)
-              : backpackCapacityRef.current;
-          if (typeof data.lastUsernameChangeAt === 'number') {
-            setLastUsernameChangeAt(data.lastUsernameChangeAt);
-          }
-          if (typeof data.hasOgTitle === 'boolean') {
-            setHasOgTitle(data.hasOgTitle);
-            syncedHasOg = data.hasOgTitle;
-          }
-          if (
-            data.claimedIndexRewards &&
-            typeof data.claimedIndexRewards === 'object'
-          ) {
-            const parsedClaimed: Record<number, boolean> = {};
-            for (const [k, v] of Object.entries(
-              data.claimedIndexRewards as Record<string, unknown>
-            )) {
-              if (v) parsedClaimed[Number(k)] = true;
-            }
-            setClaimedIndexRewards(parsedClaimed);
-          }
-          let resolvedCloudClaimed = initialSave.claimedLevelRewards ?? {};
-          if (
-            data.claimedLevelRewards &&
-            typeof data.claimedLevelRewards === 'object'
-          ) {
-            resolvedCloudClaimed = sanitizeClaimedLevelRewards(
-              data.claimedLevelRewards
-            );
-            setClaimedLevelRewards(resolvedCloudClaimed);
-          }
-          if (
-            data.baitInventory !== undefined ||
-            data.equippedBaitId !== undefined ||
-            data.activeBaitCharges !== undefined
-          ) {
-            const cloudBaitInv = sanitizeBaitInventory(data.baitInventory);
-            const cloudBaitReconciled = reconcileEquippedBait(
-              cloudBaitInv,
-              sanitizeEquippedBaitId(data.equippedBaitId),
-              typeof data.activeBaitCharges === 'number'
-                ? data.activeBaitCharges
-                : 0
-            );
-            baitInventoryRef.current = cloudBaitInv;
-            setBaitInventory(cloudBaitInv);
-            equippedBaitIdRef.current = cloudBaitReconciled.equippedBaitId;
-            setEquippedBaitId(cloudBaitReconciled.equippedBaitId);
-            activeBaitChargesRef.current = cloudBaitReconciled.activeCharges;
-            setActiveBaitCharges(cloudBaitReconciled.activeCharges);
-          }
-          if (
-            typeof data.luckBoostUntil === 'number' &&
-            Number.isFinite(data.luckBoostUntil) &&
-            data.luckBoostUntil > Date.now()
-          ) {
-            const cloudMult =
-              typeof data.luckBoostMultiplier === 'number' &&
-              Number.isFinite(data.luckBoostMultiplier) &&
-              data.luckBoostMultiplier >= 1
-                ? Math.min(1000, Math.round(data.luckBoostMultiplier * 100) / 100)
-                : 2;
-            const keepLocal = luckBoostUntilRef.current > data.luckBoostUntil;
-            if (!keepLocal) {
-              luckBoostUntilRef.current = data.luckBoostUntil;
-              customLuckMultiplierRef.current = cloudMult;
-              setLuckBoostUntil(data.luckBoostUntil);
-              setCustomLuckMultiplier(cloudMult);
-              setLuckNowMs(Date.now());
-              try {
-                localStorage.setItem(
-                  'infinite_catch_custom_luck_mult',
-                  String(cloudMult)
-                );
-                localStorage.setItem(
-                  'infinite_catch_luck_boost_until',
-                  String(data.luckBoostUntil)
-                );
-              } catch {
-                // ignore
-              }
-            }
-          }
-          const rawCloudInventory = Array.isArray(data.inventory)
-            ? (data.inventory as CaughtPokemon[]).filter(
-                (item) => Boolean(item && item.uid && item.species)
-              )
-            : undefined;
-          const parsedInventory = rawCloudInventory
-            ? clampInventoryToCapacity(rawCloudInventory, resolvedCapacity)
-            : undefined;
-          if (parsedInventory) {
-            applyInventory(parsedInventory);
-          }
-          let parsedHistory: CatchHistoryEntry[] | undefined;
-          if (Array.isArray(data.catchHistory)) {
-            parsedHistory = sanitizeCatchHistory(data.catchHistory);
-            setCatchHistory(parsedHistory);
-          } else if (parsedInventory && parsedInventory.length > 0) {
-            parsedHistory = parsedInventory.slice(0, 10).map(toCatchHistoryEntry);
-            setCatchHistory(parsedHistory);
-          }
-
-          if (Array.isArray(data.seenRarityTutorials)) {
-            const cloudSeenRarities = sanitizeSeenRarityTutorials(
-              data.seenRarityTutorials
-            );
-            setSeenRarityTutorials((prev) => {
-              const merged = sanitizeSeenRarityTutorials([
-                ...prev,
-                ...cloudSeenRarities,
-              ]);
-              saveSeenRarityTutorialsToStorage(merged);
-              return merged;
-            });
-          }
-
-          if (data.seenUnderworldIntro) {
-            saveUnderworldGuideSeen('underworld', true);
-            setSeenUnderworldIntro(true);
-          }
-          if (data.seenUnderworldMarketIntro) {
-            saveUnderworldGuideSeen('underworld_market', true);
-            setSeenUnderworldMarketIntro(true);
-          }
-
-          const cloudWeights = mergeMaxFishWeightRecords(
-            sanitizeMaxFishWeights(data.maxFishWeights),
-            extractWeightsFromHistory(parsedHistory, parsedInventory)
-          );
-          setMaxFishWeights(cloudWeights);
-
-          const cloudUnderworld = Boolean(data.underworldUnlocked);
-          const resolvedCloudLevel = getLevelProgressFromTotalXp(
-            totalXpRef.current
-          ).level;
-          let resolvedUnderworld = resolveUnderworldUnlockedFromLevel10({
-            playerLevel: resolvedCloudLevel,
-            claimedLevelRewards: resolvedCloudClaimed,
-            savedUnderworldUnlocked:
-              cloudUnderworld ||
-              underworldUnlockedRef.current ||
-              Boolean(initialSave.underworldUnlocked),
-          });
-
-          if (
-            user.email?.toLowerCase() === 'push0to70k@gmail.com' &&
-            !resolvedCloudClaimed[10]
-          ) {
-            resolvedUnderworld = false;
-          }
-
-          underworldUnlockedRef.current = resolvedUnderworld;
-          syncedUnderworld = resolvedUnderworld;
-          setUnderworldUnlocked(resolvedUnderworld);
-          const resolvedSkyUnlocked = Boolean(
-            data.skyUnlocked ||
-              skyUnlockedRef.current ||
-              initialSave.skyUnlocked ||
-              (Array.isArray(data.unlockedIslands) &&
-                data.unlockedIslands.includes('sky_sanctuary'))
-          );
-          skyUnlockedRef.current = resolvedSkyUnlocked;
-          setSkyUnlocked(resolvedSkyUnlocked);
-          const resolvedHasVisitedUw = Boolean(
-            data.hasVisitedUnderworld ||
-            resolvedUnderworld ||
-            initialSave.hasVisitedUnderworld
-          );
-          setHasVisitedUnderworld(resolvedHasVisitedUw);
-          const resolvedCabinUnlocked = Boolean(
-            data.cabinUnlocked ||
-            resolvedUnderworld ||
-            resolvedHasVisitedUw ||
-            initialSave.cabinUnlocked
-          );
-          setCabinUnlocked(resolvedCabinUnlocked);
-          if (Array.isArray(data.unlockedIslands) && data.unlockedIslands.length > 0) {
-            setUnlockedIslands((prev) =>
-              Array.from(
-                new Set([
-                  'earth_dock',
-                  ...prev.map(normalizeZoneId),
-                  ...data.unlockedIslands.map((id: unknown) => normalizeZoneId(String(id))),
-                  ...(resolvedUnderworld ? ['underworld_volcanic'] : []),
-                  ...(resolvedSkyUnlocked ? ['sky_sanctuary'] : []),
-                ])
-              )
-            );
-          } else if (resolvedUnderworld || resolvedSkyUnlocked) {
-            setUnlockedIslands((prev) =>
-              Array.from(
-                new Set([
-                  'earth_dock',
-                  ...prev.map(normalizeZoneId),
-                  ...(resolvedUnderworld ? ['underworld_volcanic'] : []),
-                  ...(resolvedSkyUnlocked ? ['sky_sanctuary'] : []),
-                ])
-              )
-            );
-          }
-          if (typeof data.activeIslandId === 'string' && data.activeIslandId.trim()) {
-            setActiveIslandId(normalizeZoneId(data.activeIslandId));
-          }
-          if (Array.isArray(data.ownedFurniture)) {
-            const cloudOwnedFurn = data.ownedFurniture.map(String);
-            setOwnedFurniture((prev) => Array.from(new Set([...prev, ...cloudOwnedFurn])));
-          }
-          if (Array.isArray(data.cabinFurniturePlacements)) {
-            const validCloudPlacements = (data.cabinFurniturePlacements as PlacedCabinFurniture[]).filter(
-              (item) =>
-                Boolean(
-                  item &&
-                    typeof item.instanceId === 'string' &&
-                    typeof item.furnitureId === 'string'
-                )
-            );
-            if (validCloudPlacements.length > 0) {
-              setCabinFurniturePlacements(validCloudPlacements);
-            }
-          }
-          if (Array.isArray(data.cabinWallPlaques)) {
-            const validCloudPlaques = (data.cabinWallPlaques as PlacedWallPlaque[]).filter(
-              (item) =>
-                Boolean(
-                  item &&
-                    typeof item.slotId === 'string' &&
-                    typeof item.plaqueId === 'string'
-                )
-            );
-            if (validCloudPlaques.length > 0) {
-              setCabinWallPlaques(validCloudPlaques);
-            }
-          }
-          try {
-            localStorage.setItem(
-              'ice_fishing_underworld_unlocked',
-              resolvedUnderworld ? '1' : '0'
-            );
-          } catch {
-            // ignore storage errors
-          }
-          if (resolvedUnderworld && !cloudUnderworld) {
-            updateDoc(saveRef, {
-              underworldUnlocked: true,
-              updatedAt: serverTimestamp(),
-            }).catch((err) => {
-              const msg = err instanceof Error ? err.message : String(err);
-              if (
-                msg.toLowerCase().includes('permission') ||
-                msg.toLowerCase().includes('insufficient')
-              ) {
-                handleFirestoreError(err, OperationType.UPDATE, savePath);
-              }
-            });
-          } else if (!resolvedUnderworld && cloudUnderworld && user.email?.toLowerCase() === 'push0to70k@gmail.com') {
-            updateDoc(saveRef, {
-              underworldUnlocked: false,
-              updatedAt: serverTimestamp(),
-            }).catch(() => {});
-          }
-
-          let doneNew = false;
-          let doneLegacy = false;
-          try {
-            doneNew = Boolean(localStorage.getItem(TUTORIAL_STORAGE_KEY));
-            doneLegacy = Boolean(localStorage.getItem('infinite_catch_tutorial_done'));
-          } catch {
-            // ignore
-          }
-          const cloudTutorialStep = resolveInitialTutorialStep({
-            tutorialDoneFlag: doneNew,
-            legacyTutorialDoneFlag: doneLegacy,
-            accountProgress: {
-              fishCount: typeof data.fishCount === 'number' ? data.fishCount : 0,
-              totalCoinsEarned:
-                typeof data.totalCoinsEarned === 'number'
-                  ? data.totalCoinsEarned
-                  : 0,
-              coins: typeof data.coins === 'number' ? data.coins : 0,
-              playTimeSeconds:
-                typeof data.playTimeSeconds === 'number'
-                  ? data.playTimeSeconds
-                  : 0,
-              discoveredFish: parsedDiscovered,
-              ownedCosmetics: Array.isArray(data.ownedCosmetics)
-                ? data.ownedCosmetics.map(String)
-                : undefined,
-              inventoryLength: parsedInventory?.length ?? 0,
-              catchHistoryLength: parsedHistory?.length ?? 0,
-              hasOgTitle: Boolean(data.hasOgTitle),
-              underworldUnlocked: resolvedUnderworld,
-            },
-          });
-          setTutorialStep(cloudTutorialStep);
-          if (cloudTutorialStep === 0) {
-            setMinigameTutorialDone(true);
-            try {
-              localStorage.setItem(TUTORIAL_STORAGE_KEY, '1');
-              localStorage.setItem(MINIGAME_TUTORIAL_STORAGE_KEY, '1');
-            } catch {
-              // ignore
-            }
-          } else {
-            try {
-              localStorage.removeItem('infinite_catch_tutorial_done');
-              localStorage.removeItem(TUTORIAL_STORAGE_KEY);
-            } catch {
-              // ignore
-            }
-          }
-        } else {
-          cloudDocExistsRef.current = false;
-          syncedUnderworld = false;
-          setUnderworldUnlocked(false);
-          try {
-            localStorage.setItem('ice_fishing_underworld_unlocked', '0');
-          } catch {
-            // ignore
-          }
-          const initialPayload = buildCloudPayloadRef.current(
-            user.uid,
-            true,
-            userIsAdmin
-          );
-          initialPayload.underworldUnlocked = false;
-          if (
-            (initialPayload.username === 'Pescador' ||
-              initialPayload.username === 'Angler') &&
-            user.displayName?.trim()
-          ) {
-            const googleName = sanitizePlayerNameWithFallback(
-              user.displayName,
-              'male',
-              lang
-            );
-            initialPayload.username = googleName;
-            setUsername(googleName);
-            setUsernameDraft(googleName);
-            syncedUsername = googleName;
-          }
-          syncedAvatar = String(initialPayload.avatar || '🐟');
-          await setDoc(saveRef, initialPayload);
-          cloudDocExistsRef.current = true;
-
-          let doneNew = false;
-          let doneLegacy = false;
-          try {
-            doneNew = Boolean(localStorage.getItem(TUTORIAL_STORAGE_KEY));
-            doneLegacy = Boolean(localStorage.getItem('infinite_catch_tutorial_done'));
-          } catch {
-            // ignore
-          }
-          const initialTutorialStep = resolveInitialTutorialStep({
-            tutorialDoneFlag: doneNew,
-            legacyTutorialDoneFlag: doneLegacy,
-            accountProgress: {
-              fishCount: Number(initialPayload.fishCount) || 0,
-              totalCoinsEarned: Number(initialPayload.totalCoinsEarned) || 0,
-              coins: Number(initialPayload.coins) || 0,
-              playTimeSeconds: Number(initialPayload.playTimeSeconds) || 0,
-              discoveredFish:
-                (initialPayload.discoveredFish as Record<number, number>) ?? {},
-              ownedCosmetics: Array.isArray(initialPayload.ownedCosmetics)
-                ? initialPayload.ownedCosmetics
-                : [],
-              inventoryLength: Array.isArray(initialPayload.inventory)
-                ? initialPayload.inventory.length
-                : 0,
-              catchHistoryLength: Array.isArray(initialPayload.catchHistory)
-                ? initialPayload.catchHistory.length
-                : 0,
-              hasOgTitle: Boolean(initialPayload.hasOgTitle),
-            },
-          });
-          setTutorialStep(initialTutorialStep);
-          if (initialTutorialStep === 0) {
-            try {
-              localStorage.setItem(TUTORIAL_STORAGE_KEY, '1');
-            } catch {
-              // ignore
-            }
-          } else {
-            try {
-              localStorage.removeItem('infinite_catch_tutorial_done');
-              localStorage.removeItem(TUTORIAL_STORAGE_KEY);
-            } catch {
-              // ignore
-            }
-          }
-        }
-        cloudSaveSynced = true;
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (
-          msg.toLowerCase().includes('permission') ||
-          msg.toLowerCase().includes('insufficient')
-        ) {
-          handleFirestoreError(error, OperationType.GET, savePath);
-        }
-        console.error('Error sincronizando con la nube:', error);
-      }
-
-      if (!cloudSaveSynced) {
-        return;
-      }
-
-      // Ensure public leaderboard entry exists and reflects current Google account
-      if (syncedAvatar === 'permadeath_admin' && !userIsAdmin) {
-        syncedAvatar = '🐟';
-      }
-      try {
-        const lbSnap = await getDoc(lbRef);
-        if (lbSnap.exists()) {
-          leaderboardDocExistsRef.current = true;
-          const lbData = lbSnap.data();
-          if (typeof lbData.clanId === 'string' && lbData.clanId.trim()) {
-            setMyClanId(lbData.clanId.trim());
-          } else {
-            setMyClanId(null);
-          }
-          await updateDoc(lbRef, {
-            username: syncedUsername,
-            usernameLower: syncedUsername.toLowerCase(),
-            avatar: syncedAvatar,
-            catches: Math.max(0, Math.round(Number(syncedCatches) || 0)),
-            money: Math.max(0, Math.round(Number(syncedMoney) || 0)),
-            timeSeconds: Math.max(0, Math.round(Number(syncedTime) || 0)),
-            isAdmin: userIsAdmin,
-            hasOgTitle: Boolean(syncedHasOg),
-            bestFishId: syncedBestFishId,
-            discoveredCount: syncedDiscoveredCount,
-            masteredCount: syncedMasteredCount,
-            underworldUnlocked: syncedUnderworld,
-            equippedCosmetics: syncedEquippedCosmetics,
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          leaderboardDocExistsRef.current = false;
-          setMyClanId(null);
-          await setDoc(lbRef, {
-            ownerUid: user.uid,
-            username: syncedUsername,
-            usernameLower: syncedUsername.toLowerCase(),
-            avatar: syncedAvatar,
-            catches: Math.max(0, Math.round(Number(syncedCatches) || 0)),
-            money: Math.max(0, Math.round(Number(syncedMoney) || 0)),
-            timeSeconds: Math.max(0, Math.round(Number(syncedTime) || 0)),
-            isAdmin: userIsAdmin,
-            hasOgTitle: Boolean(syncedHasOg),
-            bestFishId: syncedBestFishId,
-            discoveredCount: syncedDiscoveredCount,
-            masteredCount: syncedMasteredCount,
-            underworldUnlocked: syncedUnderworld,
-            equippedCosmetics: syncedEquippedCosmetics,
-            clanId: null,
-            clanName: '',
-            clanIconId: '',
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          leaderboardDocExistsRef.current = true;
-        }
-      } catch (lbError) {
-        const lbMsg =
-          lbError instanceof Error ? lbError.message : String(lbError);
-        if (
-          lbMsg.toLowerCase().includes('permission') ||
-          lbMsg.toLowerCase().includes('insufficient')
-        ) {
-          handleFirestoreError(lbError, OperationType.WRITE, lbPath);
-        }
-        console.error('Error sincronizando clasificación:', lbError);
-      }
-
-      cloudHydratedUidRef.current = user.uid;
+      await runCloudSyncForUser(user, syncSeq);
     });
 
-    return () => unsubscribe();
+    return () => {
+      authSyncSeqRef.current += 1;
+      if (onlineRetryCleanup) {
+        onlineRetryCleanup();
+      }
+      unsubscribe();
+    };
   }, []);
 
-  // Debounced cloud auto-save whenever player progress changes
+  // Debounced cloud auto-save whenever player progress changes while signed in
   useEffect(() => {
     if (!firebaseUser || cloudHydratedUidRef.current !== firebaseUser.uid) {
+      return;
+    }
+    if (!cloudSyncDirtyRef.current) {
       return;
     }
     const uid = firebaseUser.uid;
@@ -2919,68 +3144,16 @@ export default function App() {
         firebaseUser.email?.toLowerCase() === ADMIN_EMAIL
     );
     const timeoutId = window.setTimeout(async () => {
-      const savePath = `playerSaves/${uid}`;
-      const saveRef = doc(db, 'playerSaves', uid);
-      try {
-        if (cloudDocExistsRef.current) {
-          const payload = buildCloudPayload(uid, false, allowAdmin);
-          delete payload.ownerUid;
-          await updateDoc(saveRef, payload);
-        } else {
-          const payload = buildCloudPayload(uid, true, allowAdmin);
-          await setDoc(saveRef, payload);
-          cloudDocExistsRef.current = true;
-        }
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (
-          msg.toLowerCase().includes('permission') ||
-          msg.toLowerCase().includes('insufficient')
-        ) {
-          handleFirestoreError(
-            error,
-            cloudDocExistsRef.current
-              ? OperationType.UPDATE
-              : OperationType.CREATE,
-            savePath
-          );
-        }
-        console.error('Error guardando en la nube:', error);
+      if (!cloudSyncDirtyRef.current) return;
+      setSaveStatus('saving');
+      const ok = await writePlayerSaveToCloudRef.current(uid, allowAdmin);
+      if (ok) {
+        await writeLeaderboardToCloudRef.current(uid, allowAdmin);
       }
-
-      const lbPath = `leaderboard/${uid}`;
-      const lbRef = doc(db, 'leaderboard', uid);
-      try {
-        if (leaderboardDocExistsRef.current) {
-          const lbPayload = buildLeaderboardPayload(uid, false, allowAdmin);
-          delete lbPayload.ownerUid;
-          await updateDoc(lbRef, lbPayload);
-        } else {
-          const lbPayload = buildLeaderboardPayload(uid, true, allowAdmin);
-          await setDoc(lbRef, lbPayload);
-          leaderboardDocExistsRef.current = true;
-        }
-      } catch (lbError) {
-        const lbMsg =
-          lbError instanceof Error ? lbError.message : String(lbError);
-        if (
-          lbMsg.toLowerCase().includes('permission') ||
-          lbMsg.toLowerCase().includes('insufficient')
-        ) {
-          handleFirestoreError(
-            lbError,
-            leaderboardDocExistsRef.current
-              ? OperationType.UPDATE
-              : OperationType.CREATE,
-            lbPath
-          );
-        }
-        console.error('Error actualizando clasificación:', lbError);
-      }
-    }, 1200);
+    }, 700);
 
     return () => window.clearTimeout(timeoutId);
-  }, [firebaseUser, buildCloudPayload, buildLeaderboardPayload]);
+  }, [firebaseUser, buildLocalSyncSnapshot, buildLeaderboardPayload]);
 
   // Live Top-50 Google-authenticated leaderboard listener (active in Leaderboard & Friends)
   useEffect(() => {
@@ -4386,39 +4559,20 @@ export default function App() {
   }, [activePanel, marketStallModal, ogOfferActive]);
 
   const handleGoogleSignIn = useCallback(async () => {
+    if (authLoading) return;
     sound.playClick();
     setAuthError('');
     setAuthLoading(true);
     try {
+      // Flush local progress right before popup so nothing is lost during login
+      flushLocalSaveRef.current(false);
       await signInWithGoogle();
     } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null && 'code' in error
-          ? String((error as { code?: string }).code)
-          : '';
-      if (code === 'auth/popup-closed-by-user') {
-        setAuthError(
-          lang === 'en'
-            ? 'The Google window was closed before completing sign-in.'
-            : 'Se cerró la ventana de Google antes de completar el acceso.'
-        );
-      } else if (code === 'auth/popup-blocked') {
-        setAuthError(
-          lang === 'en'
-            ? 'Your browser blocked the Google popup window. Please allow popups to continue.'
-            : 'Tu navegador bloqueó la ventana emergente de Google. Permítela para continuar.'
-        );
-      } else {
-        setAuthError(
-          lang === 'en'
-            ? 'Could not sign in with Google. Please try again.'
-            : 'No se pudo iniciar sesión con Google. Inténtalo de nuevo.'
-        );
-      }
+      setAuthError(formatGoogleAuthError(error, lang));
     } finally {
       setAuthLoading(false);
     }
-  }, [lang]);
+  }, [authLoading, lang]);
 
   const handleClaimOgRod = useCallback(async () => {
     if (hasOgTitle || ogClaimLoading) return;
@@ -4638,81 +4792,42 @@ export default function App() {
     }
   }, [world, hasVisitedUnderworld, cabinUnlocked, underworldUnlocked]);
 
-  const flushLocalSaveRef = useRef<() => void>(() => {});
-  flushLocalSaveRef.current = () => {
-    try {
-      const lp = getLevelProgressFromTotalXp(totalXpRef.current);
-      const cleanBait = sanitizeBaitInventory(baitInventory);
-      const reconciled = reconcileEquippedBait(
-        cleanBait,
-        equippedBaitId,
-        activeBaitCharges
-      );
-      const resolvedBoosts = resolveActiveTimedLuckBoosts(
-        activeTimedLuckBoostsRef.current,
-        Date.now()
-      );
-      const data: SaveData = {
-        coins,
-        fishCount,
-        totalCoinsEarned,
-        playTimeSeconds: Math.max(0, Math.round(playTimeSecondsRef.current)),
-        level: lp.level,
-        xp: lp.currentLevelXp,
-        totalXp: lp.totalXp,
-        discoveredFish,
-        maxFishWeights,
-        ownedCosmetics,
-        equippedCosmetics,
-        googleSignedIn,
-        username,
-        avatar,
-        friends,
-        backpackCapacity,
-        lastUsernameChangeAt,
-        hasOgTitle,
-        claimedIndexRewards,
-        claimedLevelRewards,
-        baitInventory: cleanBait,
-        equippedBaitId: reconciled.equippedBaitId,
-        activeBaitCharges: reconciled.activeCharges,
-        luckBoostUntil: resolvedBoosts.maxExpiresAt,
-        luckBoostMultiplier: resolvedBoosts.combinedTimedMultiplier > 1 ? resolvedBoosts.combinedTimedMultiplier : customLuckMultiplier,
-        activeTimedLuckBoosts: resolvedBoosts.activeBoosts,
-        underworldUnlocked,
-        skyUnlocked,
-        catchHistory,
-        seenRarityTutorials: sanitizeSeenRarityTutorials(seenRarityTutorials),
-        seenUnderworldIntro,
-        seenUnderworldMarketIntro,
-        hasVisitedUnderworld: Boolean(hasVisitedUnderworld || underworldUnlocked),
-        cabinUnlocked: Boolean(cabinUnlocked || underworldUnlocked),
-        unlockedIslands,
-        activeIslandId,
-        ownedFurniture,
-        cabinFurniturePlacements,
-        cabinWallPlaques,
-      };
-      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
-      saveSeenRarityTutorialsToStorage(seenRarityTutorials);
-      saveUnderworldGuideSeen('underworld', seenUnderworldIntro);
-      saveUnderworldGuideSeen('underworld_market', seenUnderworldMarketIntro);
-      localStorage.setItem(
-        'ice_fishing_underworld_unlocked',
-        underworldUnlocked ? '1' : '0'
-      );
-      localStorage.setItem(
-        'infinite_catch_sky_unlocked',
-        skyUnlocked ? '1' : '0'
-      );
-    } catch {
-      // ignore storage errors
+  const flushLocalSaveRef = useRef<(bumpTimestamp?: boolean) => void>(() => {});
+  flushLocalSaveRef.current = (bumpTimestamp = true) => {
+    const nextTs = bumpTimestamp
+      ? Date.now()
+      : Math.max(lastUpdatedRef.current || 0, Date.now());
+    if (bumpTimestamp) {
+      lastUpdatedRef.current = nextTs;
+    }
+    const snapshot: SyncableSaveSnapshot = {
+      ...buildLocalSyncSnapshotRef.current(),
+      lastUpdated: bumpTimestamp ? nextTs : lastUpdatedRef.current,
+    };
+    persistSnapshotToLocalStorageRef.current(snapshot, googleSignedIn);
+    if (bumpTimestamp) {
+      setLastSavedAt(nextTs);
+      if (firebaseUser && cloudHydratedUidRef.current === firebaseUser.uid) {
+        cloudSyncDirtyRef.current = true;
+        setSaveStatus('saving');
+      } else {
+        setSaveStatus('saved_local');
+      }
     }
   };
 
-  // Persist progress automatically on meaningful state changes (playtime flushed periodically / on pause / unload)
+  // Immediate local persistence on EVERY meaningful state change (never overwrites localStorage on initial mount)
   useEffect(() => {
-    flushLocalSaveRef.current();
+    if (!hasHydratedMountRef.current) {
+      hasHydratedMountRef.current = true;
+      return;
+    }
+    if (isApplyingCloudSyncRef.current) {
+      isApplyingCloudSyncRef.current = false;
+      flushLocalSaveRef.current(false);
+      return;
+    }
+    flushLocalSaveRef.current(true);
   }, [
     coins,
     fishCount,
@@ -4720,6 +4835,7 @@ export default function App() {
     totalXp,
     discoveredFish,
     maxFishWeights,
+    inventory,
     ownedCosmetics,
     equippedCosmetics,
     googleSignedIn,
@@ -4747,27 +4863,52 @@ export default function App() {
     cabinUnlocked,
     unlockedIslands,
     activeIslandId,
+    world,
     ownedFurniture,
     cabinFurniturePlacements,
     cabinWallPlaques,
+    lang,
+    graphicsQuality,
+    characterBase,
+    hasChosenCharacter,
   ]);
 
   useEffect(() => {
+    const flushBackupNow = (attemptCloudFlush: boolean) => {
+      flushLocalSaveRef.current(false);
+      saveDailyQuestsState(dailyQuestsRef.current);
+      if (
+        attemptCloudFlush &&
+        cloudSyncDirtyRef.current &&
+        auth.currentUser &&
+        cloudHydratedUidRef.current === auth.currentUser.uid
+      ) {
+        const uid = auth.currentUser.uid;
+        const allowAdmin = Boolean(
+          auth.currentUser.emailVerified &&
+            auth.currentUser.email?.toLowerCase() === ADMIN_EMAIL
+        );
+        void writePlayerSaveToCloudRef.current(uid, allowAdmin);
+      }
+    };
     const handleVisibilityOrUnload = () => {
       if (document.visibilityState === 'hidden') {
-        flushLocalSaveRef.current();
-        saveDailyQuestsState(dailyQuestsRef.current);
+        flushBackupNow(true);
       }
     };
     const handleBeforeUnload = () => {
-      flushLocalSaveRef.current();
-      saveDailyQuestsState(dailyQuestsRef.current);
+      flushBackupNow(false);
+    };
+    const handlePageHide = () => {
+      flushBackupNow(true);
     };
     document.addEventListener('visibilitychange', handleVisibilityOrUnload);
     window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('pagehide', handlePageHide);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityOrUnload);
       window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('pagehide', handlePageHide);
     };
   }, []);
 
@@ -5582,6 +5723,8 @@ export default function App() {
     setCharacterBase('chico');
     setShowCharacterSelectorModal(true);
     setMode('playing');
+    lastUpdatedRef.current = Date.now();
+    cloudSyncDirtyRef.current = true;
   }, [
     coins,
     fishCount,
@@ -6928,6 +7071,55 @@ export default function App() {
                     </button>
                   );
                 })()}
+
+              {/* Visual Save Status Indicator */}
+              <div
+                data-testid="save-status-indicator"
+                data-save-status={saveStatus}
+                title={
+                  lastSavedAt > 0
+                    ? `${lang === 'en' ? 'Last saved' : 'Último guardado'}: ${new Date(lastSavedAt).toLocaleTimeString()}`
+                    : lang === 'en'
+                      ? 'Auto-save active'
+                      : 'Guardado automático activo'
+                }
+                className={`h-7 sm:h-8 lg:h-9 flex items-center gap-1 px-1.5 sm:px-2 rounded-lg lg:rounded-xl border shadow-[0_3px_8px_rgba(15,41,66,0.16)] whitespace-nowrap shrink-0 transition-colors ${
+                  saveStatus === 'saving'
+                    ? 'bg-gradient-to-b from-[#eff6ff] to-[#dbeafe] border-[#60a5fa] text-[#1d4ed8]'
+                    : saveStatus === 'saved_cloud'
+                      ? 'bg-gradient-to-b from-[#ecfdf5] to-[#d1fae5] border-[#34d399] text-[#065f46]'
+                      : saveStatus === 'sync_retry'
+                        ? 'bg-gradient-to-b from-[#fffbeb] to-[#fef3c7] border-[#fbbf24] text-[#92400e]'
+                        : 'bg-gradient-to-b from-white/95 to-[#f1f5f9] border-[#cbd5e1] text-[#334155]'
+                }`}
+              >
+                {saveStatus === 'saving' ? (
+                  <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                ) : saveStatus === 'saved_cloud' ? (
+                  <Cloud className="w-3 h-3 text-[#059669] shrink-0" />
+                ) : saveStatus === 'sync_retry' ? (
+                  <HardDrive className="w-3 h-3 text-[#d97706] shrink-0" />
+                ) : (
+                  <Check className="w-3 h-3 text-[#16a34a] shrink-0" />
+                )}
+                <span className="text-[9px] sm:text-[10px] font-display font-extrabold tracking-wide">
+                  {saveStatus === 'saving'
+                    ? lang === 'en'
+                      ? 'Saving...'
+                      : 'Guardando...'
+                    : saveStatus === 'saved_cloud'
+                      ? lang === 'en'
+                        ? 'Saved · Cloud'
+                        : 'Guardado · Nube'
+                      : saveStatus === 'sync_retry'
+                        ? lang === 'en'
+                          ? 'Saved local'
+                          : 'Guardado local'
+                        : lang === 'en'
+                          ? 'Saved'
+                          : 'Guardado'}
+                </span>
+              </div>
             </div>
 
             {/* Right Controls: Single Official Parchment Map Button, Navigation & Pause (Audio inside Pause) */}

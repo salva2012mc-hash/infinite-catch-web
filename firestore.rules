@@ -95,6 +95,8 @@ service cloud.firestore {
           'ownedFurniture',
           'cabinFurniturePlacements',
           'cabinWallPlaques',
+          'settings',
+          'lastUpdated',
           'createdAt',
           'updatedAt'
         ])
@@ -141,6 +143,8 @@ service cloud.firestore {
         && (!('ownedFurniture' in data) || (data.ownedFurniture is list && data.ownedFurniture.size() <= 200 && (data.ownedFurniture.size() == 0 || data.ownedFurniture[0] is string)))
         && (!('cabinFurniturePlacements' in data) || (data.cabinFurniturePlacements is list && data.cabinFurniturePlacements.size() <= 100 && (data.cabinFurniturePlacements.size() == 0 || data.cabinFurniturePlacements[0] is map)))
         && (!('cabinWallPlaques' in data) || (data.cabinWallPlaques is list && data.cabinWallPlaques.size() <= 10 && (data.cabinWallPlaques.size() == 0 || data.cabinWallPlaques[0] is map)))
+        && (!('settings' in data) || (data.settings is map && data.settings.size() <= 15))
+        && (!('lastUpdated' in data) || (data.lastUpdated is number && data.lastUpdated >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -185,6 +189,8 @@ service cloud.firestore {
         && (!('ownedFurniture' in data) || (data.ownedFurniture is list && data.ownedFurniture.size() <= 200 && (data.ownedFurniture.size() == 0 || data.ownedFurniture[0] is string)))
         && (!('cabinFurniturePlacements' in data) || (data.cabinFurniturePlacements is list && data.cabinFurniturePlacements.size() <= 100 && (data.cabinFurniturePlacements.size() == 0 || data.cabinFurniturePlacements[0] is map)))
         && (!('cabinWallPlaques' in data) || (data.cabinWallPlaques is list && data.cabinWallPlaques.size() <= 10 && (data.cabinWallPlaques.size() == 0 || data.cabinWallPlaques[0] is map)))
+        && (!('settings' in data) || (data.settings is map && data.settings.size() <= 15))
+        && (!('lastUpdated' in data) || (data.lastUpdated is number && data.lastUpdated >= 0))
         && (!('createdAt' in data) || data.createdAt == null || data.createdAt is timestamp || data.createdAt is number)
         && data.updatedAt is timestamp;
     }
@@ -352,6 +358,8 @@ service cloud.firestore {
           'ownedFurniture',
           'cabinFurniturePlacements',
           'cabinWallPlaques',
+          'settings',
+          'lastUpdated',
           'updatedAt'
         ])
         && incoming().updatedAt is timestamp

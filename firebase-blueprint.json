@@ -153,6 +153,14 @@
           "type": "array",
           "description": "Mounted fish trophy plaques on the 3D Forest Cabin walls"
         },
+        "settings": {
+          "type": "object",
+          "description": "Synced player UI/graphics/character settings"
+        },
+        "lastUpdated": {
+          "type": "number",
+          "description": "Client epoch millisecond timestamp of the latest save change for conflict resolution"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
