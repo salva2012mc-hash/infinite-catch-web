@@ -2,9 +2,11 @@ import { initializeApp } from 'firebase/app';
 import {
   browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   User,
 } from 'firebase/auth';
@@ -15,6 +17,7 @@ import {
   initializeFirestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import { getRuntimeContext } from './game/runtimeEnvironment';
 
 const app = initializeApp(firebaseConfig);
 
@@ -38,6 +41,9 @@ export const auth = getAuth(app);
 if (typeof window !== 'undefined') {
   void setPersistence(auth, browserLocalPersistence).catch(() => {
     // Fallback to Firebase default persistence if browser storage is restricted
+  });
+  void getRedirectResult(auth).catch(() => {
+    // Non-fatal: redirect auth result is optional and onAuthStateChanged handles signed-in users
   });
 }
 export const googleProvider = new GoogleAuthProvider();
@@ -125,9 +131,25 @@ if (typeof window !== 'undefined') {
   void testConnection();
 }
 
-export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+export async function signInWithGoogle(): Promise<User | null> {
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    return result.user;
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: string }).code)
+        : '';
+    const canFallbackToRedirect =
+      getRuntimeContext().isAppMode &&
+      (code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment');
+    if (canFallbackToRedirect) {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw error;
+  }
 }
 
 export async function signOutFromGoogle(): Promise<void> {

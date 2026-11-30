@@ -4,6 +4,8 @@
  * automatic environment detection, simulation mode fallback, and security checks.
  */
 
+import { getRuntimeContext } from './runtimeEnvironment';
+
 export type AppEnvironment = 'web' | 'play_store_app';
 
 export type RewardedAdType = 'revive' | 'luck_extension' | 'free_bait';
@@ -36,16 +38,7 @@ export class AdManager {
    * Automatically detects if the game is running in a web browser or Play Store Android container.
    */
   public getEnvironment(): AppEnvironment {
-    if (typeof window === 'undefined') return 'web';
-    const w = window as unknown as Record<string, unknown>;
-    if (
-      w.AndroidBridge ||
-      w.isPlayStoreApp ||
-      (typeof navigator !== 'undefined' && /Android.*wv/.test(navigator.userAgent))
-    ) {
-      return 'play_store_app';
-    }
-    return 'web';
+    return getRuntimeContext().isAppMode ? 'play_store_app' : 'web';
   }
 
   /**

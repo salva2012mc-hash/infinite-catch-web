@@ -661,6 +661,27 @@ class SoundEngine {
       this.musicTimer = null;
     }
   }
+
+  public unlockAudio(): void {
+    if (this.muted && this.musicMuted) return;
+    this.ensureAudioContext();
+  }
+
+  public suspendAudio(): void {
+    this.stopBackgroundMusic();
+    if (this.ctx && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  public resumeAudio(shouldPlayMusic = false): void {
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    if (shouldPlayMusic && !this.musicMuted) {
+      this.startBackgroundMusic();
+    }
+  }
 }
 
 export const sound = new SoundEngine();

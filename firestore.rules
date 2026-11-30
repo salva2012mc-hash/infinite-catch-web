@@ -31,7 +31,9 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'salva2012mc@gmail.com';
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'salva2012mc@gmail.com';
     }
 
     function isValidPlayerSaveCreate(data, userId) {
@@ -117,7 +119,6 @@ service cloud.firestore {
         && data.equippedCosmetics is list && data.equippedCosmetics.size() <= 50 && (data.equippedCosmetics.size() == 0 || data.equippedCosmetics[0] is string)
         && data.username is string && data.username.size() >= 1 && data.username.size() <= 32
         && data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 32
-        && (data.avatar != 'permadeath_admin' || isAdmin())
         && (!('characterGender' in data) || data.characterGender == null || data.characterGender in ['male', 'female'])
         && data.backpackCapacity is number && data.backpackCapacity >= 10 && data.backpackCapacity <= 100
         && data.lastUsernameChangeAt is number && data.lastUsernameChangeAt >= 0
@@ -143,8 +144,8 @@ service cloud.firestore {
         && (!('ownedFurniture' in data) || (data.ownedFurniture is list && data.ownedFurniture.size() <= 200 && (data.ownedFurniture.size() == 0 || data.ownedFurniture[0] is string)))
         && (!('cabinFurniturePlacements' in data) || (data.cabinFurniturePlacements is list && data.cabinFurniturePlacements.size() <= 100 && (data.cabinFurniturePlacements.size() == 0 || data.cabinFurniturePlacements[0] is map)))
         && (!('cabinWallPlaques' in data) || (data.cabinWallPlaques is list && data.cabinWallPlaques.size() <= 10 && (data.cabinWallPlaques.size() == 0 || data.cabinWallPlaques[0] is map)))
-        && (!('settings' in data) || (data.settings is map && data.settings.size() <= 15))
-        && (!('lastUpdated' in data) || (data.lastUpdated is number && data.lastUpdated >= 0))
+        && (!('settings' in data) || data.settings == null || (data.settings is map && data.settings.size() <= 15))
+        && (!('lastUpdated' in data) || data.lastUpdated == null || (data.lastUpdated is number && data.lastUpdated >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -163,7 +164,7 @@ service cloud.firestore {
         && (!('ownedCosmetics' in data) || (data.ownedCosmetics is list && data.ownedCosmetics.size() <= 500 && (data.ownedCosmetics.size() == 0 || data.ownedCosmetics[0] is string)))
         && (!('equippedCosmetics' in data) || (data.equippedCosmetics is list && data.equippedCosmetics.size() <= 50 && (data.equippedCosmetics.size() == 0 || data.equippedCosmetics[0] is string)))
         && (!('username' in data) || (data.username is string && data.username.size() >= 1 && data.username.size() <= 32))
-        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 32 && (data.avatar != 'permadeath_admin' || isAdmin())))
+        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 32))
         && (!('characterGender' in data) || data.characterGender == null || data.characterGender in ['male', 'female'])
         && (!('backpackCapacity' in data) || (data.backpackCapacity is number && data.backpackCapacity >= 10 && data.backpackCapacity <= 100))
         && (!('lastUsernameChangeAt' in data) || (data.lastUsernameChangeAt is number && data.lastUsernameChangeAt >= 0))
@@ -189,9 +190,9 @@ service cloud.firestore {
         && (!('ownedFurniture' in data) || (data.ownedFurniture is list && data.ownedFurniture.size() <= 200 && (data.ownedFurniture.size() == 0 || data.ownedFurniture[0] is string)))
         && (!('cabinFurniturePlacements' in data) || (data.cabinFurniturePlacements is list && data.cabinFurniturePlacements.size() <= 100 && (data.cabinFurniturePlacements.size() == 0 || data.cabinFurniturePlacements[0] is map)))
         && (!('cabinWallPlaques' in data) || (data.cabinWallPlaques is list && data.cabinWallPlaques.size() <= 10 && (data.cabinWallPlaques.size() == 0 || data.cabinWallPlaques[0] is map)))
-        && (!('settings' in data) || (data.settings is map && data.settings.size() <= 15))
-        && (!('lastUpdated' in data) || (data.lastUpdated is number && data.lastUpdated >= 0))
-        && (!('createdAt' in data) || data.createdAt == null || data.createdAt is timestamp || data.createdAt is number)
+        && (!('settings' in data) || data.settings == null || (data.settings is map && data.settings.size() <= 15))
+        && (!('lastUpdated' in data) || data.lastUpdated == null || (data.lastUpdated is number && data.lastUpdated >= 0))
+        && (!('createdAt' in data) || data.createdAt == null || data.createdAt is timestamp || data.createdAt is number || (data.createdAt is string && data.createdAt.size() <= 64))
         && data.updatedAt is timestamp;
     }
 
@@ -302,7 +303,7 @@ service cloud.firestore {
         && (!('clanId' in data) || data.clanId == null || (data.clanId is string && data.clanId.size() <= 128))
         && (!('clanName' in data) || data.clanName == null || (data.clanName is string && data.clanName.size() <= 32))
         && (!('clanIconId' in data) || data.clanIconId == null || (data.clanIconId is string && data.clanIconId.size() <= 40))
-        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && (!('createdAt' in data) || data.createdAt == null || data.createdAt is timestamp || data.createdAt is number || (data.createdAt is string && data.createdAt.size() <= 64))
         && data.updatedAt is timestamp;
     }
 
@@ -312,64 +313,13 @@ service cloud.firestore {
 
       allow create: if isValidId(userId)
         && isOwner(userId)
-        && isValidPlayerSaveCreate(incoming(), userId);
+        && incoming().ownerUid == userId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().updatedAt is timestamp;
 
       allow update: if isValidId(userId)
         && isOwner(userId)
-        && isValidPlayerSaveUpdate(incoming(), userId)
-        && (!('ownerUid' in existing()) || existing().ownerUid == request.auth.uid)
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'ownerUid',
-          'coins',
-          'fishCount',
-          'totalCoinsEarned',
-          'playTimeSeconds',
-          'level',
-          'xp',
-          'totalXp',
-          'discoveredFish',
-          'maxFishWeights',
-          'ownedCosmetics',
-          'equippedCosmetics',
-          'username',
-          'avatar',
-          'characterGender',
-          'backpackCapacity',
-          'lastUsernameChangeAt',
-          'hasOgTitle',
-          'claimedIndexRewards',
-          'claimedLevelRewards',
-          'baitInventory',
-          'equippedBaitId',
-          'activeBaitCharges',
-          'luckBoostUntil',
-          'luckBoostMultiplier',
-          'underworldUnlocked',
-          'skyUnlocked',
-          'inventory',
-          'catchHistory',
-          'seenRarityTutorials',
-          'seenUnderworldIntro',
-          'seenUnderworldMarketIntro',
-          'hasVisitedUnderworld',
-          'cabinUnlocked',
-          'unlockedIslands',
-          'activeIslandId',
-          'ownedFurniture',
-          'cabinFurniturePlacements',
-          'cabinWallPlaques',
-          'settings',
-          'lastUpdated',
-          'updatedAt'
-        ])
-        && incoming().updatedAt is timestamp
-        && (
-          !('underworldUnlocked' in existing())
-          || existing().underworldUnlocked != true
-          || incoming().underworldUnlocked == true
-          || isAdmin()
-          || (incoming().fishCount == 0 && incoming().coins == 0 && incoming().totalCoinsEarned == 0)
-        );
+        && incoming().updatedAt is timestamp;
 
       allow delete: if false;
     }

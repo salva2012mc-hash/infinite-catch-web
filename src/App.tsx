@@ -39,10 +39,6 @@ import {
   Compass,
   Home,
   ArrowRight,
-  Cloud,
-  Check,
-  Loader2,
-  HardDrive,
 } from 'lucide-react';
 import {
   buildCloudSnapshotFromDoc,
@@ -58,6 +54,17 @@ import { WorldTravelOverlay } from './components/WorldSwitcher';
 import { ClanEmblemBadge } from './components/ClanEmblemBadge';
 import { FriendsPanel } from './components/FriendsPanel';
 import { ClansPanel } from './components/ClansPanel';
+import { EditorialPortal } from './components/EditorialPortal';
+import {
+  BAIT_GUIDE_ROWS,
+  EDITORIAL_HEADER_COPY,
+  EXPANDED_FAQS,
+  ROD_GUIDE_ROWS,
+} from './game/editorialPortalContent';
+import {
+  getRuntimeContext,
+  isTargetInsideScrollableArea,
+} from './game/runtimeEnvironment';
 import { ParchmentMapModal } from './game/ParchmentMapModal';
 import {
   Cabin3DScene,
@@ -1801,8 +1808,15 @@ export default function App() {
   const [questClaimBanner, setQuestClaimBanner] = useState<string>('');
   const [luckChestMilestone, setLuckChestMilestone] = useState<number | null>(null);
   const [luckChestExtended, setLuckChestExtended] = useState<boolean>(false);
+  const runtimeContext = useMemo(() => getRuntimeContext(), []);
+  const isAppMode = runtimeContext.isAppMode;
   const [showGuidePrivacyModal, setShowGuidePrivacyModal] = useState<boolean>(false);
-  const [guideModalTab, setGuideModalTab] = useState<'guide' | 'faq' | 'legal'>('guide');
+  const [guideModalTab, setGuideModalTab] = useState<'guide' | 'faq' | 'legal' | 'support'>('guide');
+  const openInfoModal = useCallback((tab: 'guide' | 'faq' | 'legal' | 'support' = 'guide') => {
+    sound.playClick();
+    setGuideModalTab(tab);
+    setShowGuidePrivacyModal(true);
+  }, []);
   const [hasChosenCharacter, setHasChosenCharacter] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('infinite_catch_character_base');
@@ -1834,7 +1848,65 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  useEffect(() => {
+    document.documentElement.dataset.runtimeMode = runtimeContext.mode;
+    const shouldLockViewport = isAppMode || mode !== 'title';
+    document.documentElement.classList.toggle('app-viewport-locked', shouldLockViewport);
+    document.body.classList.toggle('app-viewport-locked', shouldLockViewport);
+    document.documentElement.style.overflowY = shouldLockViewport ? 'hidden' : '';
+    document.body.style.overflowY = shouldLockViewport ? 'hidden' : '';
+    if (shouldLockViewport) {
+      window.scrollTo(0, 0);
+    }
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!shouldLockViewport) return;
+      if (e.touches.length > 1) return;
+      if (!isTargetInsideScrollableArea(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    if (shouldLockViewport) {
+      window.addEventListener('touchmove', onTouchMove, { passive: false });
+    }
+
+    return () => {
+      window.removeEventListener('touchmove', onTouchMove);
+      document.documentElement.classList.remove('app-viewport-locked');
+      document.body.classList.remove('app-viewport-locked');
+      document.documentElement.style.overflowY = '';
+      document.body.style.overflowY = '';
+    };
+  }, [isAppMode, mode, runtimeContext.mode]);
+
+  useEffect(() => {
+    const onFirstPointerUnlock = () => {
+      sound.unlockAudio();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        sound.suspendAudio();
+      } else if (document.visibilityState === 'visible') {
+        sound.resumeAudio(mode === 'playing' && !sound.musicMuted);
+      }
+    };
+    window.addEventListener('pointerdown', onFirstPointerUnlock, { passive: true });
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pointerdown', onFirstPointerUnlock);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [mode]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (mode === 'title') {
+        return;
+      }
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
         if (
           document.activeElement?.tagName === 'INPUT' ||
@@ -1848,7 +1920,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showGuidePrivacyModal]);
+  }, [mode, showGuidePrivacyModal]);
 
   useEffect(() => {
     AdManager.getInstance({
@@ -2019,12 +2091,6 @@ export default function App() {
   const isApplyingCloudSyncRef = useRef<boolean>(false);
   const authSyncSeqRef = useRef<number>(0);
   const cloudSyncDirtyRef = useRef<boolean>(false);
-  const [saveStatus, setSaveStatus] = useState<
-    'idle' | 'saving' | 'saved_local' | 'saved_cloud' | 'sync_retry'
-  >(() => (initialSave.lastUpdated ? 'saved_local' : 'idle'));
-  const [lastSavedAt, setLastSavedAt] = useState<number>(
-    () => initialSave.lastUpdated ?? 0
-  );
   const adminPanelRef = useRef<HTMLDivElement | null>(null);
   const activePanelRef = useRef<ActivePanel>(activePanel);
   activePanelRef.current = activePanel;
@@ -2117,73 +2183,83 @@ export default function App() {
       allowAdminAvatar: boolean
     ) => {
       const cleanDiscovered: Record<string, number> = {};
-      for (const [k, v] of Object.entries(snapshot.discoveredFish)) {
-        if (typeof v === 'number' && v >= 0) {
-          cleanDiscovered[String(k)] = v;
+      for (const [k, v] of Object.entries(snapshot.discoveredFish || {})) {
+        if (Object.keys(cleanDiscovered).length >= 500) break;
+        if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+          cleanDiscovered[String(k)] = Math.round(v);
         }
       }
       const cleanMaxWeights: Record<string, number> = {};
-      for (const [k, v] of Object.entries(snapshot.maxFishWeights)) {
+      for (const [k, v] of Object.entries(snapshot.maxFishWeights || {})) {
+        if (Object.keys(cleanMaxWeights).length >= 500) break;
         if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
           cleanMaxWeights[String(k)] = Number(v.toFixed(2));
         }
       }
       const cleanClaimed: Record<string, boolean> = {};
-      for (const [k, v] of Object.entries(snapshot.claimedIndexRewards)) {
+      for (const [k, v] of Object.entries(snapshot.claimedIndexRewards || {})) {
+        if (Object.keys(cleanClaimed).length >= 500) break;
         if (v) {
           cleanClaimed[String(k)] = true;
         }
       }
       const cleanClaimedLevels: Record<string, boolean> = {};
-      for (const [k, v] of Object.entries(snapshot.claimedLevelRewards)) {
+      for (const [k, v] of Object.entries(snapshot.claimedLevelRewards || {})) {
+        if (Object.keys(cleanClaimedLevels).length >= 500) break;
         const lvl = Number(k);
         if (v && Number.isInteger(lvl) && lvl >= 1 && lvl <= MAX_PLAYER_LEVEL) {
           cleanClaimedLevels[String(lvl)] = true;
         }
       }
       const safeCap = sanitizeBackpackCapacity(snapshot.backpackCapacity);
-      const cleanInventory = clampInventoryToCapacity(snapshot.inventory, safeCap).map(
-        (item) => {
+      const cleanInventory = clampInventoryToCapacity(
+        Array.isArray(snapshot.inventory) ? snapshot.inventory : [],
+        safeCap
+      ).map((item) => {
+        const entry: Record<string, unknown> = {
+          uid: String(item.uid).slice(0, 96),
+          species: {
+            id: item.species.id,
+            name: item.species.name,
+            rarity: item.species.rarity,
+            oneIn: item.species.oneIn,
+            baseValue: item.species.baseValue,
+            spriteColor: item.species.spriteColor,
+            accentColor: item.species.accentColor,
+          },
+          sellValue: Number.isFinite(item.sellValue) ? Math.max(0, Math.round(item.sellValue)) : 0,
+          caughtAt: Number.isFinite(item.caughtAt) ? Math.max(0, Math.round(item.caughtAt)) : Date.now(),
+        };
+        if (typeof item.weightKg === 'number' && Number.isFinite(item.weightKg) && item.weightKg > 0) {
+          entry.weightKg = Math.round(item.weightKg * 100) / 100;
+        }
+        if (typeof item.variantIndex === 'number' && Number.isFinite(item.variantIndex)) {
+          entry.variantIndex = item.variantIndex;
+        }
+        return entry;
+      });
+      const cleanCatchHistory = (Array.isArray(snapshot.catchHistory) ? snapshot.catchHistory : [])
+        .slice(0, 10)
+        .map((item) => {
           const entry: Record<string, unknown> = {
-            uid: String(item.uid).slice(0, 96),
-            species: {
-              id: item.species.id,
-              name: item.species.name,
-              rarity: item.species.rarity,
-              oneIn: item.species.oneIn,
-              baseValue: item.species.baseValue,
-              spriteColor: item.species.spriteColor,
-              accentColor: item.species.accentColor,
-            },
-            sellValue: Number.isFinite(item.sellValue) ? Math.max(0, Math.round(item.sellValue)) : 0,
-            caughtAt: Number.isFinite(item.caughtAt) ? Math.max(0, Math.round(item.caughtAt)) : Date.now(),
+            uid: String(item.uid).slice(0, 80),
+            fishId: Number(item.fishId) || 0,
+            fishName: String(item.fishName).slice(0, 64),
+            rarity: String(item.rarity),
+            caughtAt: Number(item.caughtAt) || Date.now(),
           };
           if (typeof item.weightKg === 'number' && Number.isFinite(item.weightKg) && item.weightKg > 0) {
-            entry.weightKg = Math.round(item.weightKg * 100) / 100;
+            entry.weightKg = item.weightKg;
           }
           if (typeof item.variantIndex === 'number' && Number.isFinite(item.variantIndex)) {
             entry.variantIndex = item.variantIndex;
           }
           return entry;
-        }
-      );
-      const cleanCatchHistory = snapshot.catchHistory.slice(0, 10).map((item) => {
-        const entry: Record<string, unknown> = {
-          uid: String(item.uid).slice(0, 80),
-          fishId: Number(item.fishId) || 0,
-          fishName: String(item.fishName).slice(0, 64),
-          rarity: String(item.rarity),
-          caughtAt: Number(item.caughtAt) || Date.now(),
-        };
-        if (typeof item.weightKg === 'number' && Number.isFinite(item.weightKg) && item.weightKg > 0) {
-          entry.weightKg = item.weightKg;
-        }
-        if (typeof item.variantIndex === 'number') {
-          entry.variantIndex = item.variantIndex;
-        }
-        return entry;
-      });
-      const activeLang = snapshot.settings?.lang ?? lang;
+        });
+      const activeLang: 'es' | 'en' =
+        snapshot.settings?.lang === 'en' || snapshot.settings?.lang === 'es'
+          ? snapshot.settings.lang
+          : lang;
       const safeUsername =
         sanitizePlayerNameWithFallback(snapshot.username, 'male', activeLang)
           .trim()
@@ -2209,19 +2285,49 @@ export default function App() {
           ? Math.max(1, Math.min(1000, Math.round(snapshot.luckBoostMultiplier * 100) / 100))
           : 1;
       const cleanOwnedCosmetics = Array.from(
-        new Set(snapshot.ownedCosmetics.map(String).filter((s) => s.length > 0))
+        new Set(
+          (Array.isArray(snapshot.ownedCosmetics) ? snapshot.ownedCosmetics : [])
+            .map(String)
+            .filter((s) => s.length > 0)
+        )
       ).slice(0, 500);
       const cleanEquippedCosmetics = Array.from(
-        new Set(snapshot.equippedCosmetics.map(String).filter((s) => s.length > 0))
+        new Set(
+          (Array.isArray(snapshot.equippedCosmetics) ? snapshot.equippedCosmetics : [])
+            .map(String)
+            .filter((s) => s.length > 0)
+        )
       ).slice(0, 50);
       const cleanUnlockedIslands = Array.from(
-        new Set(snapshot.unlockedIslands.map(String).filter((s) => s.length > 0))
+        new Set(
+          (Array.isArray(snapshot.unlockedIslands) ? snapshot.unlockedIslands : [])
+            .map(String)
+            .filter((s) => s.length > 0)
+        )
       ).slice(0, 20);
       const cleanOwnedFurniture = Array.from(
-        new Set(snapshot.ownedFurniture.map(String).filter((s) => s.length > 0))
+        new Set(
+          (Array.isArray(snapshot.ownedFurniture) ? snapshot.ownedFurniture : [])
+            .map(String)
+            .filter((s) => s.length > 0)
+        )
       ).slice(0, 200);
-      const safeCharacterBase = snapshot.settings?.characterBase ?? characterBase;
-      const safeGraphics = snapshot.settings?.graphicsQuality ?? graphicsQuality;
+      const safeCharacterBase: 'chico' | 'chica' =
+        snapshot.settings?.characterBase === 'chico' || snapshot.settings?.characterBase === 'chica'
+          ? snapshot.settings.characterBase
+          : characterBase;
+      const safeGraphics: 'low' | 'normal' | 'rtx' =
+        snapshot.settings?.graphicsQuality === 'low' ||
+        snapshot.settings?.graphicsQuality === 'normal' ||
+        snapshot.settings?.graphicsQuality === 'rtx'
+          ? snapshot.settings.graphicsQuality
+          : graphicsQuality;
+      const safeLastUpdated =
+        typeof snapshot.lastUpdated === 'number' &&
+        Number.isFinite(snapshot.lastUpdated) &&
+        snapshot.lastUpdated > 0
+          ? Math.round(snapshot.lastUpdated)
+          : nowMs;
 
       const payload: Record<string, unknown> = {
         ownerUid: uid,
@@ -2245,7 +2351,7 @@ export default function App() {
         characterGender: safeCharacterBase === 'chica' ? 'female' : 'male',
         backpackCapacity: safeCap,
         lastUsernameChangeAt: Number.isFinite(Number(snapshot.lastUsernameChangeAt))
-          ? Math.max(0, Number(snapshot.lastUsernameChangeAt))
+          ? Math.max(0, Math.round(Number(snapshot.lastUsernameChangeAt)))
           : 0,
         hasOgTitle: Boolean(snapshot.hasOgTitle),
         claimedIndexRewards: cleanClaimed,
@@ -2270,35 +2376,41 @@ export default function App() {
         unlockedIslands: cleanUnlockedIslands,
         activeIslandId: String(snapshot.activeIslandId || 'earth_dock').slice(0, 40) || 'earth_dock',
         ownedFurniture: cleanOwnedFurniture,
-        cabinFurniturePlacements: snapshot.cabinFurniturePlacements.slice(0, 100).map((p) => {
-          const entry: Record<string, unknown> = {
-            instanceId: String(p.instanceId).slice(0, 64),
-            furnitureId: String(p.furnitureId).slice(0, 64),
-            gridX: Number.isFinite(p.gridX) ? Math.round(p.gridX) : 0,
-            gridZ: Number.isFinite(p.gridZ) ? Math.round(p.gridZ) : 0,
-            rotationDeg:
-              p.rotationDeg === 90 || p.rotationDeg === 180 || p.rotationDeg === 270
-                ? p.rotationDeg
-                : 0,
-          };
-          if (typeof p.freeXPercent === 'number' && Number.isFinite(p.freeXPercent)) {
-            entry.freeXPercent = Math.round(p.freeXPercent * 100) / 100;
-          }
-          if (typeof p.freeYPercent === 'number' && Number.isFinite(p.freeYPercent)) {
-            entry.freeYPercent = Math.round(p.freeYPercent * 100) / 100;
-          }
-          return entry;
-        }),
-        cabinWallPlaques: snapshot.cabinWallPlaques.slice(0, 10).map((w) => ({
-          slotId: String(w.slotId).slice(0, 32),
-          plaqueId: String(w.plaqueId).slice(0, 48),
-        })),
+        cabinFurniturePlacements: (
+          Array.isArray(snapshot.cabinFurniturePlacements) ? snapshot.cabinFurniturePlacements : []
+        )
+          .slice(0, 100)
+          .map((p) => {
+            const entry: Record<string, unknown> = {
+              instanceId: String(p.instanceId).slice(0, 64),
+              furnitureId: String(p.furnitureId).slice(0, 64),
+              gridX: Number.isFinite(p.gridX) ? Math.round(p.gridX) : 0,
+              gridZ: Number.isFinite(p.gridZ) ? Math.round(p.gridZ) : 0,
+              rotationDeg:
+                p.rotationDeg === 90 || p.rotationDeg === 180 || p.rotationDeg === 270
+                  ? p.rotationDeg
+                  : 0,
+            };
+            if (typeof p.freeXPercent === 'number' && Number.isFinite(p.freeXPercent)) {
+              entry.freeXPercent = Math.round(p.freeXPercent * 100) / 100;
+            }
+            if (typeof p.freeYPercent === 'number' && Number.isFinite(p.freeYPercent)) {
+              entry.freeYPercent = Math.round(p.freeYPercent * 100) / 100;
+            }
+            return entry;
+          }),
+        cabinWallPlaques: (Array.isArray(snapshot.cabinWallPlaques) ? snapshot.cabinWallPlaques : [])
+          .slice(0, 10)
+          .map((w) => ({
+            slotId: String(w.slotId).slice(0, 32),
+            plaqueId: String(w.plaqueId).slice(0, 48),
+          })),
         settings: {
           lang: activeLang,
           graphicsQuality: safeGraphics,
           characterBase: safeCharacterBase,
         },
-        lastUpdated: Math.max(0, Math.round(snapshot.lastUpdated || Date.now())),
+        lastUpdated: safeLastUpdated,
         updatedAt: serverTimestamp(),
       };
       if (includeCreatedAt) {
@@ -2679,7 +2791,6 @@ export default function App() {
       }
 
       persistSnapshotToLocalStorageRef.current(resolved, isSignedInFlag);
-      setLastSavedAt(lastUpdatedRef.current);
     },
     [applyBackpackCapacity, applyInventory, lang, setPlayTimeExact]
   );
@@ -2719,7 +2830,6 @@ export default function App() {
             false,
             allowAdmin
           );
-          delete payload.ownerUid;
           try {
             await updateDoc(saveRef, payload);
           } catch (updateErr) {
@@ -2728,7 +2838,13 @@ export default function App() {
                 ? String((updateErr as { code?: string }).code)
                 : '';
             const msg = updateErr instanceof Error ? updateErr.message : String(updateErr);
-            if (code === 'not-found' || msg.toLowerCase().includes('no document to update')) {
+            if (
+              code === 'not-found' ||
+              code === 'permission-denied' ||
+              msg.toLowerCase().includes('no document to update') ||
+              msg.toLowerCase().includes('permission') ||
+              msg.toLowerCase().includes('insufficient')
+            ) {
               const createPayload = buildCloudPayloadFromSnapshotRef.current(
                 uid,
                 snapshot,
@@ -2744,8 +2860,6 @@ export default function App() {
         }
         if (lastUpdatedRef.current <= writeTargetUpdatedAt) {
           cloudSyncDirtyRef.current = false;
-          setSaveStatus('saved_cloud');
-          setLastSavedAt(Date.now());
         }
         return true;
       } catch (error) {
@@ -2764,7 +2878,6 @@ export default function App() {
             // Structured error already logged by handleFirestoreError; keep gameplay uninterrupted
           }
         }
-        setSaveStatus('sync_retry');
         return false;
       }
     },
@@ -2835,7 +2948,13 @@ export default function App() {
                 ? String((updateErr as { code?: string }).code)
                 : '';
             const msg = updateErr instanceof Error ? updateErr.message : String(updateErr);
-            if (code === 'not-found' || msg.toLowerCase().includes('no document to update')) {
+            if (
+              code === 'not-found' ||
+              code === 'permission-denied' ||
+              msg.toLowerCase().includes('no document to update') ||
+              msg.toLowerCase().includes('permission') ||
+              msg.toLowerCase().includes('insufficient')
+            ) {
               await setDoc(lbRef, {
                 ...lbPayload,
                 ownerUid: uid,
@@ -2898,8 +3017,6 @@ export default function App() {
       let resolvedSnapshot: SyncableSaveSnapshot = localSnapshot;
       let cloudSaveSynced = false;
 
-      setSaveStatus('saving');
-
       try {
         const snap = await getDoc(saveRef);
         if (authSyncSeqRef.current !== syncSeq) return;
@@ -2958,8 +3075,6 @@ export default function App() {
             );
           } else {
             cloudSyncDirtyRef.current = false;
-            setSaveStatus('saved_cloud');
-            setLastSavedAt(Date.now());
           }
         } else {
           // No cloud document yet -> preserve ALL local progress and upload it safely
@@ -3043,7 +3158,6 @@ export default function App() {
             // Structured error already logged; keep local progress safe
           }
         }
-        setSaveStatus('sync_retry');
         // Retry automatically when browser reconnects online
         if (typeof window !== 'undefined') {
           const retryOnOnline = () => {
@@ -3110,7 +3224,6 @@ export default function App() {
         setMyClanId(null);
         setMyClan(null);
         setMyClanMembers([]);
-        setSaveStatus((prev) => (prev === 'saved_cloud' ? 'saved_local' : prev));
         return;
       }
 
@@ -3145,7 +3258,6 @@ export default function App() {
     );
     const timeoutId = window.setTimeout(async () => {
       if (!cloudSyncDirtyRef.current) return;
-      setSaveStatus('saving');
       const ok = await writePlayerSaveToCloudRef.current(uid, allowAdmin);
       if (ok) {
         await writeLeaderboardToCloudRef.current(uid, allowAdmin);
@@ -4806,12 +4918,8 @@ export default function App() {
     };
     persistSnapshotToLocalStorageRef.current(snapshot, googleSignedIn);
     if (bumpTimestamp) {
-      setLastSavedAt(nextTs);
       if (firebaseUser && cloudHydratedUidRef.current === firebaseUser.uid) {
         cloudSyncDirtyRef.current = true;
-        setSaveStatus('saving');
-      } else {
-        setSaveStatus('saved_local');
       }
     }
   };
@@ -6233,9 +6341,24 @@ export default function App() {
       if (e.repeat) return;
 
       if (mode === 'title') {
+        if (showGuidePrivacyModal) {
+          if (e.code === 'Escape') {
+            e.preventDefault();
+            setShowGuidePrivacyModal(false);
+          }
+          return;
+        }
         if (e.code === 'Space' || e.code === 'Enter') {
-          e.preventDefault();
-          startGame();
+          const targetEl = e.target as HTMLElement | null;
+          const isInteractiveTarget = Boolean(
+            targetEl?.closest(
+              'a, button, input, textarea, select, [role="button"], #editorial-guide'
+            )
+          );
+          if (!isInteractiveTarget && window.scrollY < 120) {
+            e.preventDefault();
+            startGame();
+          }
         }
         return;
       }
@@ -6383,47 +6506,56 @@ export default function App() {
         : null;
 
   return (
-    <main className="relative w-full h-[100dvh] overflow-hidden">
-      <IceFishingCanvas
-        mode={mode}
-        world={world}
-        lang={lang}
-        fishingStateRef={fishingStateRef}
-        equippedCosmetics={equippedCosmetics}
-        characterBase={characterBase}
-        lastCaught={lastCaught}
-        pendingCatch={pendingCatch}
-        onPhaseChange={handlePhaseChange}
-        onCatchPokemon={handleCatchPokemon}
-        tutorialStep={tutorialStep}
-        isMinigameOpen={Boolean(activeMinigame || failedMinigameCatch)}
-        graphicsQuality={graphicsQuality}
-        fightTelemetryRef={fightTelemetryRef}
-        scene={scene}
-        onSceneChange={setScene}
-        walkRequest={walkRequest}
-        onWalkStateChange={setIsWalkingScene}
-        onEnterCabin={() => {
-          setCabinVisitTarget(null);
-          setIsInsideCabin3D(true);
-        }}
-        tutorialHighlightedStall={tutorialHighlightedStall}
-        activeWormId={activeCanvasWormId}
-        onOpenMarketStall={(stall) => {
-          if (tutorialStep === 4) return;
-          if (stall === 'pvp' && world === 'underworld') return;
-          sound.playClick();
-          if (stall === 'sell') {
-            setMarketSectionTab('sell');
-            setActivePanel('market');
-          } else if (stall === 'rods') {
-            setRodsStallTab('rods');
-            setMarketStallModal('rods');
-          } else if (stall === 'pvp') {
-            setMarketStallModal('pvp');
-          }
-        }}
-      />
+    <main
+      data-runtime-mode={runtimeContext.mode}
+      className={
+        mode === 'title' && !isAppMode
+          ? 'relative w-full min-h-[100dvh] bg-[#071426]'
+          : 'relative w-full h-[100dvh] overflow-hidden overscroll-none bg-[#071426]'
+      }
+    >
+      {mode !== 'title' && (
+        <IceFishingCanvas
+          mode={mode}
+          world={world}
+          lang={lang}
+          fishingStateRef={fishingStateRef}
+          equippedCosmetics={equippedCosmetics}
+          characterBase={characterBase}
+          lastCaught={lastCaught}
+          pendingCatch={pendingCatch}
+          onPhaseChange={handlePhaseChange}
+          onCatchPokemon={handleCatchPokemon}
+          tutorialStep={tutorialStep}
+          isMinigameOpen={Boolean(activeMinigame || failedMinigameCatch)}
+          graphicsQuality={graphicsQuality}
+          fightTelemetryRef={fightTelemetryRef}
+          scene={scene}
+          onSceneChange={setScene}
+          walkRequest={walkRequest}
+          onWalkStateChange={setIsWalkingScene}
+          onEnterCabin={() => {
+            setCabinVisitTarget(null);
+            setIsInsideCabin3D(true);
+          }}
+          tutorialHighlightedStall={tutorialHighlightedStall}
+          activeWormId={activeCanvasWormId}
+          onOpenMarketStall={(stall) => {
+            if (tutorialStep === 4) return;
+            if (stall === 'pvp' && world === 'underworld') return;
+            sound.playClick();
+            if (stall === 'sell') {
+              setMarketSectionTab('sell');
+              setActivePanel('market');
+            } else if (stall === 'rods') {
+              setRodsStallTab('rods');
+              setMarketStallModal('rods');
+            } else if (stall === 'pvp') {
+              setMarketStallModal('pvp');
+            }
+          }}
+        />
+      )}
 
       {/* DEDICATED FURNITURE SHOP BUTTON INSIDE THE MARKET SCENE */}
       {mode === 'playing' &&
@@ -6640,155 +6772,248 @@ export default function App() {
           </div>
         )}
 
-      {/* TITLE SCREEN (Infinite Catch Cover Art) */}
+      {/* TITLE SCREEN & EDITORIAL PORTAL (Web Mode) / FULL-VIEWPORT COVER (App Mode) */}
       {mode === 'title' && (
-        <div className="fixed inset-0 z-10 flex flex-col items-center justify-end pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-8 pt-[max(3rem,env(safe-area-inset-top))] sm:pt-16 px-3 sm:px-6 bg-[#071426] overflow-hidden">
-          <img
-            src="./assets/aistudio/Pesca_infinita_en_el_hielo_44c07a7f.webp"
-            alt="Infinite Catch"
-            referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover object-[center_28%] select-none pointer-events-none"
-          />
-          {/* Subtle top & bottom gradient scrims for crisp UI contrast without hiding the cover logo or jumping fish */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-20 sm:h-24 bg-gradient-to-b from-[#040e21]/50 to-transparent"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%] min-h-[160px] sm:min-h-[250px] bg-gradient-to-t from-[#040e21]/92 via-[#071836]/68 to-transparent"
-          />
-
-          <div className="absolute top-[max(0.75rem,env(safe-area-inset-top))] left-[max(0.75rem,env(safe-area-inset-left))] sm:top-4 sm:left-4 z-20 flex items-center gap-2">
-            <button
-              type="button"
-              data-testid="guide-privacy-btn"
-              onClick={() => {
-                setShowGuidePrivacyModal(true);
-              }}
-              className="px-3.5 py-2 rounded-2xl bg-[#0b1f3a]/85 backdrop-blur-md border border-white/25 text-xs font-bold text-sky-200 hover:text-white shadow-[0_8px_24px_rgba(4,14,33,0.5)] cursor-pointer transition-colors inline-flex items-center gap-1.5"
-            >
-              <span>📖</span>
-              <span>{lang === 'en' ? 'Guide & Privacy' : 'Guía y Privacidad'}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="title-updates-btn"
-              onClick={() => {
-                sound.playClick();
-                setShowUpdatesModal(true);
-              }}
-              className="px-3 py-2 rounded-2xl bg-[#1e1b4b]/85 backdrop-blur-md border border-amber-300/40 text-xs font-bold text-amber-200 hover:text-white shadow-[0_8px_24px_rgba(4,14,33,0.5)] cursor-pointer transition-colors inline-flex items-center gap-1.5"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span>{lang === 'en' ? 'Updates' : 'Novedades'}</span>
-            </button>
-          </div>
-
-          <div
-            data-testid="title-language-switcher"
-            role="group"
-            aria-label={lang === 'en' ? 'Select language' : 'Seleccionar idioma'}
-            className="absolute top-[max(0.75rem,env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] sm:top-4 sm:right-4 z-20 inline-flex items-center gap-1 p-1 rounded-2xl bg-[#0b1f3a]/85 backdrop-blur-md border border-white/25 shadow-[0_8px_24px_rgba(4,14,33,0.5)]"
+        <>
+          <section
+            className={
+              isAppMode
+                ? 'relative w-full h-[100dvh] flex flex-col items-center justify-between pb-[max(0.85rem,env(safe-area-inset-bottom))] sm:pb-6 pt-[max(0.75rem,env(safe-area-inset-top))] sm:pt-4 px-3 sm:px-6 bg-[#071426] overflow-hidden overscroll-none'
+                : 'relative w-full h-[100dvh] min-h-[540px] max-h-[940px] flex flex-col items-center justify-between pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-8 pt-[max(0.75rem,env(safe-area-inset-top))] sm:pt-4 px-3 sm:px-6 bg-[#071426] overflow-hidden'
+            }
           >
-            <span className="pl-2 pr-1 text-[#7dd3fc] flex items-center" aria-hidden="true">
-              <Globe className="w-4 h-4" />
-            </span>
-            <button
-              type="button"
-              data-testid="title-lang-en"
-              onClick={() => setLanguage('en')}
-              aria-pressed={lang === 'en'}
-              className={`px-2.5 sm:px-3 py-1.5 rounded-xl font-display font-extrabold text-xs tracking-wide transition-all cursor-pointer ${
-                lang === 'en'
-                  ? 'bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white shadow-sm ring-1 ring-white/50'
-                  : 'text-slate-200 hover:text-white hover:bg-white/10'
-              }`}
-            >
-              EN
-            </button>
-            <button
-              type="button"
-              data-testid="title-lang-es"
-              onClick={() => setLanguage('es')}
-              aria-pressed={lang === 'es'}
-              className={`px-2.5 sm:px-3 py-1.5 rounded-xl font-display font-extrabold text-xs tracking-wide transition-all cursor-pointer ${
-                lang === 'es'
-                  ? 'bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white shadow-sm ring-1 ring-white/50'
-                  : 'text-slate-200 hover:text-white hover:bg-white/10'
-              }`}
-            >
-              ES
-            </button>
-          </div>
+            <img
+              src="./assets/aistudio/Pesca_infinita_en_el_hielo_44c07a7f.webp"
+              alt="Infinite Catch"
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover object-[center_28%] select-none pointer-events-none"
+            />
+            {/* Subtle top & bottom gradient scrims for crisp UI contrast without hiding the cover logo or jumping fish */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-24 sm:h-28 bg-gradient-to-b from-[#040e21]/75 via-[#040e21]/35 to-transparent"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-[48%] min-h-[190px] sm:min-h-[260px] bg-gradient-to-t from-[#040e21]/95 via-[#071836]/75 to-transparent"
+            />
 
-          <div className="relative z-10 w-full max-w-md flex flex-col items-center gap-2 sm:gap-3 [@media(max-height:460px)]:gap-1.5">
-            <button
-              type="button"
-              data-start="true"
-              onClick={startGame}
-              className="btn-arcade btn-shine px-10 sm:px-16 py-3 sm:py-4 [@media(max-height:460px)]:py-2.5 [@media(max-height:460px)]:px-10 rounded-2xl bg-gradient-to-b from-[#fbbf24] via-[#f59e0b] to-[#d97706] hover:from-[#fcd34d] hover:to-[#b45309] text-[#1e1b4b] font-display font-extrabold text-lg sm:text-2xl [@media(max-height:460px)]:text-base tracking-wider shadow-[0_10px_28px_rgba(245,158,11,0.55),inset_0_2px_0_rgba(255,255,255,0.65)] border-2 border-[#fef08a] border-b-[5px] border-b-[#92400e] active:border-b-2 cursor-pointer"
+            {/* Clean Top Navigation Header */}
+            <header
+              className={
+                isAppMode
+                  ? 'relative z-20 w-full max-w-6xl mx-auto flex items-center justify-between gap-2'
+                  : 'relative z-20 w-full max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-3 items-center gap-4'
+              }
             >
-              {t('play', lang)}
-            </button>
+              <div
+                className={
+                  isAppMode
+                    ? 'flex items-center justify-start'
+                    : 'flex items-center justify-center lg:justify-start'
+                }
+              >
+                {isAppMode ? (
+                  <span className="font-display font-extrabold text-base sm:text-lg tracking-tight text-white whitespace-nowrap shrink-0">
+                    Infinite Catch
+                  </span>
+                ) : (
+                  <a
+                    href="#editorial-guide"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      document.getElementById('editorial-guide')?.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                    className="font-display font-extrabold text-base sm:text-lg tracking-tight text-white whitespace-nowrap shrink-0"
+                  >
+                    Infinite Catch
+                  </a>
+                )}
+              </div>
 
-            <div className="w-full flex flex-col items-center gap-2">
-              {firebaseUser ? (
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <div
-                    data-testid="google-login-btn"
-                    className="px-3.5 py-2 rounded-xl bg-[#0b1f3a]/85 backdrop-blur-md text-white font-semibold text-xs sm:text-sm shadow-lg border border-white/25 flex items-center gap-2 max-w-full"
-                  >
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#22c55e] ring-2 ring-[#22c55e]/30 shrink-0" />
-                    <span className="truncate max-w-[210px] sm:max-w-[260px]">
-                      {firebaseUser.email ||
-                        firebaseUser.displayName ||
-                        (lang === 'en' ? 'Google Account' : 'Cuenta Google')}{' '}
-                      · {t('cloudActive', lang)}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={authLoading}
-                    onClick={handleGoogleSignOut}
-                    className="btn-arcade px-3.5 py-2 rounded-xl bg-white/95 hover:bg-white text-[#b91c1c] font-bold text-xs shadow-md border border-[#fecaca] cursor-pointer shrink-0"
-                  >
-                    {t('signOut', lang)}
-                  </button>
-                </div>
-              ) : (
+              {!isAppMode && (
+                <nav
+                  aria-label={lang === 'en' ? 'Guide sections' : 'Secciones de la guía'}
+                  className="hidden lg:flex items-center justify-center gap-6 text-xs sm:text-sm font-semibold text-sky-100/90"
+                >
+                  <a href="#sec-overview" className="hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">
+                    {lang === 'en' ? 'Guide' : 'Guía'}
+                  </a>
+                  <a href="#sec-worlds" className="hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">
+                    {lang === 'en' ? 'Worlds' : 'Mundos'}
+                  </a>
+                  <a href="#sec-progression" className="hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">
+                    {lang === 'en' ? 'Gear' : 'Equipo'}
+                  </a>
+                  <a href="#sec-faq" className="hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">
+                    FAQ
+                  </a>
+                  <a href="#sec-privacy" className="hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">
+                    {lang === 'en' ? 'Privacy' : 'Privacidad'}
+                  </a>
+                </nav>
+              )}
+
+              <div
+                className={
+                  isAppMode
+                    ? 'flex items-center justify-end gap-2 shrink-0'
+                    : 'flex items-center justify-center lg:justify-end gap-2 shrink-0'
+                }
+              >
                 <button
                   type="button"
-                  data-testid="google-login-btn"
-                  disabled={authLoading}
-                  onClick={handleGoogleSignIn}
-                  className="btn-arcade px-5 py-2 rounded-xl bg-white/95 hover:bg-white text-[#0f172a] font-semibold text-xs sm:text-sm shadow-[0_6px_18px_rgba(4,14,33,0.45)] border border-white/80 flex items-center gap-2.5 cursor-pointer disabled:opacity-70"
+                  data-testid="guide-privacy-btn"
+                  onClick={() => {
+                    if (isAppMode) {
+                      openInfoModal('guide');
+                    } else {
+                      document.getElementById('editorial-guide')?.scrollIntoView({ behavior: 'smooth' });
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[#0b1f3a]/85 backdrop-blur-md border border-white/25 text-xs font-bold text-sky-200 hover:text-white shadow-[0_8px_24px_rgba(4,14,33,0.45)] cursor-pointer transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
-                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                    <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
-                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
-                    <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
-                    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
-                  </svg>
+                  <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>
-                    {authLoading
-                      ? t('connectingGoogle', lang)
-                      : t('loginGoogle', lang)}
+                    {isAppMode
+                      ? lang === 'en'
+                        ? 'Help & Privacy'
+                        : 'Ayuda y Privacidad'
+                      : lang === 'en'
+                        ? 'Guide & Privacy'
+                        : 'Guía y Privacidad'}
                   </span>
                 </button>
-              )}
-              {authError && (
-                <p className="text-xs font-bold text-[#fecaca] bg-[#7f1d1d]/95 px-3 py-1.5 rounded-lg border border-[#ef4444] text-center shadow-md">
-                  {authError}
-                </p>
+
+                <div
+                  data-testid="title-language-switcher"
+                  role="group"
+                  aria-label={lang === 'en' ? 'Select language' : 'Seleccionar idioma'}
+                  className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0b1f3a]/85 backdrop-blur-md border border-white/25 shadow-[0_8px_24px_rgba(4,14,33,0.45)] shrink-0"
+                >
+                  <span className="pl-1.5 pr-0.5 text-[#7dd3fc] flex items-center" aria-hidden="true">
+                    <Globe className="w-3.5 h-3.5" />
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="title-lang-en"
+                    onClick={() => setLanguage('en')}
+                    aria-pressed={lang === 'en'}
+                    className={`px-2 sm:px-2.5 py-1 rounded-lg font-display font-extrabold text-xs tracking-wide transition-all cursor-pointer ${
+                      lang === 'en'
+                        ? 'bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white shadow-sm ring-1 ring-white/50'
+                        : 'text-slate-200 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    EN
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="title-lang-es"
+                    onClick={() => setLanguage('es')}
+                    aria-pressed={lang === 'es'}
+                    className={`px-2 sm:px-2.5 py-1 rounded-lg font-display font-extrabold text-xs tracking-wide transition-all cursor-pointer ${
+                      lang === 'es'
+                        ? 'bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white shadow-sm ring-1 ring-white/50'
+                        : 'text-slate-200 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    ES
+                  </button>
+                </div>
+              </div>
+            </header>
+
+            <div className="relative z-10 w-full max-w-md flex flex-col items-center gap-2 sm:gap-3 [@media(max-height:460px)]:gap-1.5">
+              <button
+                type="button"
+                data-start="true"
+                onClick={startGame}
+                className="btn-arcade btn-shine px-10 sm:px-16 py-3 sm:py-4 [@media(max-height:460px)]:py-2.5 [@media(max-height:460px)]:px-10 rounded-2xl bg-gradient-to-b from-[#fbbf24] via-[#f59e0b] to-[#d97706] hover:from-[#fcd34d] hover:to-[#b45309] text-[#1e1b4b] font-display font-extrabold text-lg sm:text-2xl [@media(max-height:460px)]:text-base tracking-wider shadow-[0_10px_28px_rgba(245,158,11,0.55),inset_0_2px_0_rgba(255,255,255,0.65)] border-2 border-[#fef08a] border-b-[5px] border-b-[#92400e] active:border-b-2 cursor-pointer"
+              >
+                {t('play', lang)}
+              </button>
+
+              <div className="w-full flex flex-col items-center gap-2">
+                {firebaseUser ? (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <div
+                      data-testid="google-login-btn"
+                      className="px-3.5 py-2 rounded-xl bg-[#0b1f3a]/85 backdrop-blur-md text-white font-semibold text-xs sm:text-sm shadow-lg border border-white/25 flex items-center gap-2 max-w-full"
+                    >
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#22c55e] ring-2 ring-[#22c55e]/30 shrink-0" />
+                      <span className="truncate max-w-[210px] sm:max-w-[260px]">
+                        {firebaseUser.email ||
+                          firebaseUser.displayName ||
+                          (lang === 'en' ? 'Google Account' : 'Cuenta Google')}{' '}
+                        · {t('cloudActive', lang)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={authLoading}
+                      onClick={handleGoogleSignOut}
+                      className="btn-arcade px-3.5 py-2 rounded-xl bg-white/95 hover:bg-white text-[#b91c1c] font-bold text-xs shadow-md border border-[#fecaca] cursor-pointer shrink-0"
+                    >
+                      {t('signOut', lang)}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="google-login-btn"
+                    disabled={authLoading}
+                    onClick={handleGoogleSignIn}
+                    className="btn-arcade px-5 py-2 rounded-xl bg-white/95 hover:bg-white text-[#0f172a] font-semibold text-xs sm:text-sm shadow-[0_6px_18px_rgba(4,14,33,0.45)] border border-white/80 flex items-center gap-2.5 cursor-pointer disabled:opacity-70"
+                  >
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+                      <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+                    </svg>
+                    <span>
+                      {authLoading
+                        ? t('connectingGoogle', lang)
+                        : t('loginGoogle', lang)}
+                    </span>
+                  </button>
+                )}
+                {authError && (
+                  <p className="text-xs font-bold text-[#fecaca] bg-[#7f1d1d]/95 px-3 py-1.5 rounded-lg border border-[#ef4444] text-center shadow-md">
+                    {authError}
+                  </p>
+                )}
+              </div>
+
+              <p className="mt-0.5 text-xs sm:text-sm font-semibold text-sky-50/95 tracking-wide text-center leading-snug">
+                {t('pressHookToFish', lang)}
+              </p>
+
+              {!isAppMode && (
+                <a
+                  href="#editorial-guide"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-200 hover:text-white underline underline-offset-4 transition-colors"
+                >
+                  <span>
+                    {lang === 'en'
+                      ? EDITORIAL_HEADER_COPY.heroScrollCtaEn
+                      : EDITORIAL_HEADER_COPY.heroScrollCtaEs}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                </a>
               )}
             </div>
+          </section>
 
-            <p className="mt-0.5 px-3.5 py-1 rounded-full bg-[#040e21]/55 backdrop-blur-xs border border-white/15 text-xs sm:text-sm font-semibold text-sky-50/95 tracking-wide text-center leading-snug shadow-sm">
-              {t('pressHookToFish', lang)}
-            </p>
-          </div>
-        </div>
+          {!isAppMode && (
+            <EditorialPortal
+              lang={lang}
+              onStartGame={startGame}
+              onScrollToTop={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            />
+          )}
+        </>
       )}
 
       {/* PLAYING HUD */}
@@ -7071,55 +7296,6 @@ export default function App() {
                     </button>
                   );
                 })()}
-
-              {/* Visual Save Status Indicator */}
-              <div
-                data-testid="save-status-indicator"
-                data-save-status={saveStatus}
-                title={
-                  lastSavedAt > 0
-                    ? `${lang === 'en' ? 'Last saved' : 'Último guardado'}: ${new Date(lastSavedAt).toLocaleTimeString()}`
-                    : lang === 'en'
-                      ? 'Auto-save active'
-                      : 'Guardado automático activo'
-                }
-                className={`h-7 sm:h-8 lg:h-9 flex items-center gap-1 px-1.5 sm:px-2 rounded-lg lg:rounded-xl border shadow-[0_3px_8px_rgba(15,41,66,0.16)] whitespace-nowrap shrink-0 transition-colors ${
-                  saveStatus === 'saving'
-                    ? 'bg-gradient-to-b from-[#eff6ff] to-[#dbeafe] border-[#60a5fa] text-[#1d4ed8]'
-                    : saveStatus === 'saved_cloud'
-                      ? 'bg-gradient-to-b from-[#ecfdf5] to-[#d1fae5] border-[#34d399] text-[#065f46]'
-                      : saveStatus === 'sync_retry'
-                        ? 'bg-gradient-to-b from-[#fffbeb] to-[#fef3c7] border-[#fbbf24] text-[#92400e]'
-                        : 'bg-gradient-to-b from-white/95 to-[#f1f5f9] border-[#cbd5e1] text-[#334155]'
-                }`}
-              >
-                {saveStatus === 'saving' ? (
-                  <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                ) : saveStatus === 'saved_cloud' ? (
-                  <Cloud className="w-3 h-3 text-[#059669] shrink-0" />
-                ) : saveStatus === 'sync_retry' ? (
-                  <HardDrive className="w-3 h-3 text-[#d97706] shrink-0" />
-                ) : (
-                  <Check className="w-3 h-3 text-[#16a34a] shrink-0" />
-                )}
-                <span className="text-[9px] sm:text-[10px] font-display font-extrabold tracking-wide">
-                  {saveStatus === 'saving'
-                    ? lang === 'en'
-                      ? 'Saving...'
-                      : 'Guardando...'
-                    : saveStatus === 'saved_cloud'
-                      ? lang === 'en'
-                        ? 'Saved · Cloud'
-                        : 'Guardado · Nube'
-                      : saveStatus === 'sync_retry'
-                        ? lang === 'en'
-                          ? 'Saved local'
-                          : 'Guardado local'
-                        : lang === 'en'
-                          ? 'Saved'
-                          : 'Guardado'}
-                </span>
-              </div>
             </div>
 
             {/* Right Controls: Single Official Parchment Map Button, Navigation & Pause (Audio inside Pause) */}
@@ -7458,22 +7634,6 @@ export default function App() {
                   </div>
                 )}
               </div>
-
-              <button
-                type="button"
-                data-testid="hud-updates-btn"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  sound.playClick();
-                  setShowUpdatesModal(true);
-                }}
-                aria-label={lang === 'en' ? 'Updates' : 'Novedades'}
-                title={lang === 'en' ? 'Updates & Changelog' : 'Actualizaciones y Novedades'}
-                className="btn-arcade w-9 h-9 sm:w-8 sm:h-8 lg:w-9 lg:h-9 [@media(max-height:460px)]:w-8 [@media(max-height:460px)]:h-8 flex items-center justify-center rounded-lg lg:rounded-xl bg-gradient-to-b from-[#fef3c7] to-[#fde68a] hover:brightness-98 border border-[#f59e0b] text-[#92400e] shadow-md cursor-pointer shrink-0"
-              >
-                <Sparkles className="w-4 h-4" />
-              </button>
 
               <button
                 type="button"
@@ -13979,22 +14139,42 @@ export default function App() {
               </div>
             </div>
 
-            <button
-              type="button"
-              data-testid="pause-updates-btn"
-              onClick={() => {
-                sound.playClick();
-                setShowUpdatesModal(true);
-              }}
-              className="w-full py-2 px-3 rounded-xl bg-[#fef3c7] hover:bg-[#fde68a] border border-[#f59e0b] text-[#92400e] font-display font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {lang === 'en'
-                  ? `View Updates (v${CURRENT_APP_VERSION})`
-                  : `Ver novedades (v${CURRENT_APP_VERSION})`}
-              </span>
-            </button>
+            {/* Quick In-Game Info Access: How to Play, Privacy Policy, Help & Support */}
+            <div className="w-full grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                data-testid="pause-how-to-play-btn"
+                onClick={() => openInfoModal('guide')}
+                className="py-2 px-2 rounded-xl bg-[#f1f5f9] hover:bg-[#e2e8f0] border border-[#cbd5e1] text-[#0f2942] font-bold text-[11px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-[#0284c7]" aria-hidden="true" />
+                <span className="leading-tight text-center">
+                  {lang === 'en' ? 'How to Play' : 'Cómo jugar'}
+                </span>
+              </button>
+              <button
+                type="button"
+                data-testid="pause-privacy-btn"
+                onClick={() => openInfoModal('legal')}
+                className="py-2 px-2 rounded-xl bg-[#f1f5f9] hover:bg-[#e2e8f0] border border-[#cbd5e1] text-[#0f2942] font-bold text-[11px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
+              >
+                <Shield className="w-3.5 h-3.5 text-[#0284c7]" aria-hidden="true" />
+                <span className="leading-tight text-center">
+                  {lang === 'en' ? 'Privacy' : 'Privacidad'}
+                </span>
+              </button>
+              <button
+                type="button"
+                data-testid="pause-support-btn"
+                onClick={() => openInfoModal('support')}
+                className="py-2 px-2 rounded-xl bg-[#f1f5f9] hover:bg-[#e2e8f0] border border-[#cbd5e1] text-[#0f2942] font-bold text-[11px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
+              >
+                <Info className="w-3.5 h-3.5 text-[#0284c7]" aria-hidden="true" />
+                <span className="leading-tight text-center">
+                  {lang === 'en' ? 'Help' : 'Ayuda'}
+                </span>
+              </button>
+            </div>
 
             <div className="w-full flex flex-col gap-2.5">
               <button
@@ -14003,6 +14183,38 @@ export default function App() {
                 className="w-full py-3 rounded-xl bg-[#1e3a5f] hover:bg-[#162d4a] text-white font-display font-bold transition-colors cursor-pointer"
               >
                 {t('continue', lang)}
+              </button>
+              <button
+                type="button"
+                data-testid="pause-home-guide-btn"
+                onClick={() => {
+                  flushLocalSaveRef.current(false);
+                  sound.stopBackgroundMusic();
+                  setMode('title');
+                  if (!isAppMode) {
+                    window.setTimeout(() => {
+                      document
+                        .getElementById('editorial-guide')
+                        ?.scrollIntoView({ behavior: 'smooth' });
+                    }, 60);
+                  }
+                }}
+                className="w-full py-2.5 rounded-xl bg-[#f1f5f9] hover:bg-[#e2e8f0] border border-[#cbd5e1] text-[#0f2942] font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                {isAppMode ? (
+                  <Home className="w-4 h-4" />
+                ) : (
+                  <BookOpen className="w-4 h-4" />
+                )}
+                <span>
+                  {isAppMode
+                    ? lang === 'en'
+                      ? 'Back to Title Screen'
+                      : 'Volver al Inicio'
+                    : lang === 'en'
+                      ? 'Home & Player Guide'
+                      : 'Inicio y Guía del Jugador'}
+                </span>
               </button>
               <button
                 type="button"
@@ -15740,7 +15952,7 @@ export default function App() {
         </div>
       )}
 
-      {/* GUIDE & PRIVACY MODAL */}
+      {/* IN-GAME GUIDE, FAQ, PRIVACY & SUPPORT MODAL (Works in both Web and App Mode) */}
       {showGuidePrivacyModal && (
         <div
           data-testid="guide-privacy-modal"
@@ -15748,14 +15960,17 @@ export default function App() {
           className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 z-50 animate-ui-backdrop pointer-events-auto"
         >
           <div
+            data-scrollable="true"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl max-h-[88dvh] overflow-y-auto overscroll-contain rounded-2xl bg-[#0f172a] border-2 border-[#38bdf8] shadow-[0_0_50px_rgba(56,189,248,0.35)] flex flex-col text-white animate-ui-modal-in"
+            className="w-full max-w-2xl max-h-[88dvh] overflow-y-auto overscroll-contain rounded-2xl bg-[#0f172a] border-2 border-[#38bdf8] shadow-[0_0_50px_rgba(56,189,248,0.35)] flex flex-col text-white animate-ui-modal-in select-text"
           >
             <div className="sticky top-0 z-10 px-5 py-4 bg-gradient-to-r from-[#0369a1] via-[#0284c7] to-[#0369a1] border-b border-white/25 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <span className="text-xl">📖</span>
+                <BookOpen className="w-5 h-5 text-sky-100 shrink-0" aria-hidden="true" />
                 <h3 className="font-display font-extrabold text-lg sm:text-xl text-white">
-                  {lang === 'en' ? 'Guide, FAQ & Privacy' : 'Guía, FAQ y Privacidad'}
+                  {lang === 'en'
+                    ? 'How to Play, Privacy & Support'
+                    : 'Cómo jugar, Privacidad y Ayuda'}
                 </h3>
               </div>
               <button
@@ -15763,91 +15978,115 @@ export default function App() {
                 data-testid="close-guide-privacy-btn"
                 onClick={() => setShowGuidePrivacyModal(false)}
                 className="p-1.5 rounded-lg hover:bg-white/25 text-white cursor-pointer transition-colors"
+                aria-label={lang === 'en' ? 'Close' : 'Cerrar'}
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Modal Tabs */}
-            <div className="px-5 pt-3 pb-2 bg-[#090d16] border-b border-white/10 flex items-center gap-2 flex-wrap">
+            <div className="px-4 sm:px-5 pt-3 pb-2.5 bg-[#090d16] border-b border-white/10 flex items-center gap-1.5 sm:gap-2 flex-wrap">
               <button
                 type="button"
+                data-testid="modal-tab-guide"
                 onClick={() => setGuideModalTab('guide')}
-                className={`px-3.5 py-2 rounded-xl font-display font-extrabold text-xs cursor-pointer transition-all ${
+                className={`px-3 py-2 rounded-xl font-display font-extrabold text-xs cursor-pointer transition-all ${
                   guideModalTab === 'guide'
                     ? 'bg-[#38bdf8] text-[#0f172a] shadow-md'
                     : 'bg-white/5 text-slate-300 hover:bg-white/10'
                 }`}
               >
-                {lang === 'en' ? '📖 Guide & Controls' : '📖 Guía y Controles'}
+                {lang === 'en' ? 'How to Play' : 'Cómo jugar'}
               </button>
               <button
                 type="button"
+                data-testid="modal-tab-faq"
                 onClick={() => setGuideModalTab('faq')}
-                className={`px-3.5 py-2 rounded-xl font-display font-extrabold text-xs cursor-pointer transition-all ${
+                className={`px-3 py-2 rounded-xl font-display font-extrabold text-xs cursor-pointer transition-all ${
                   guideModalTab === 'faq'
                     ? 'bg-[#38bdf8] text-[#0f172a] shadow-md'
                     : 'bg-white/5 text-slate-300 hover:bg-white/10'
                 }`}
               >
-                {lang === 'en' ? '❓ FAQ' : '❓ Preguntas Frecuentes'}
+                {lang === 'en' ? 'FAQ' : 'Preguntas (FAQ)'}
               </button>
               <button
                 type="button"
+                data-testid="modal-tab-legal"
                 onClick={() => setGuideModalTab('legal')}
-                className={`px-3.5 py-2 rounded-xl font-display font-extrabold text-xs cursor-pointer transition-all ${
+                className={`px-3 py-2 rounded-xl font-display font-extrabold text-xs cursor-pointer transition-all ${
                   guideModalTab === 'legal'
                     ? 'bg-[#38bdf8] text-[#0f172a] shadow-md'
                     : 'bg-white/5 text-slate-300 hover:bg-white/10'
                 }`}
               >
-                {lang === 'en' ? '⚖️ Privacy & Terms' : '⚖️ Privacidad y Términos'}
+                {lang === 'en' ? 'Privacy Policy' : 'Privacidad'}
+              </button>
+              <button
+                type="button"
+                data-testid="modal-tab-support"
+                onClick={() => setGuideModalTab('support')}
+                className={`px-3 py-2 rounded-xl font-display font-extrabold text-xs cursor-pointer transition-all ${
+                  guideModalTab === 'support'
+                    ? 'bg-[#38bdf8] text-[#0f172a] shadow-md'
+                    : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                {lang === 'en' ? 'Help & Support' : 'Ayuda y Soporte'}
               </button>
             </div>
 
             {/* Modal Content */}
-            <div className="p-5 flex flex-col gap-4 text-sm text-slate-300 leading-relaxed">
+            <div className="p-4 sm:p-5 flex flex-col gap-4 text-sm text-slate-300 leading-relaxed">
               {guideModalTab === 'guide' && (
-                <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-3.5">
                   <h4 className="font-display font-bold text-base text-[#38bdf8]">
-                    {lang === 'en' ? 'Infinite Catch Gameplay Guide' : 'Guía de Juego de Infinite Catch'}
+                    {lang === 'en' ? 'Controls & Core Gameplay' : 'Controles y Mecánicas Principales'}
                   </h4>
-                  <p>
+                  <p className="text-xs sm:text-sm text-slate-200">
                     {lang === 'en'
-                      ? 'Infinite Catch is an arcade fishing and progression adventure. Cast your line, wait for the bite («!»), and master the tension minigame to reel in rare catches.'
-                      : 'Infinite Catch es una aventura arcade de pesca y progresión. Lanza tu anzuelo, espera la picada («!») y domina el minijuego de tensión para capturar especies raras.'}
+                      ? 'Cast your line from the dock, react as soon as «!» flashes, and master the tension minigame to catch 130 species across the Normal River and Volcanic Underworld (unlocked at Level 10).'
+                      : 'Lanza tu caña desde el muelle, reacciona en cuanto aparezca «¡!» y domina el minijuego de tensión para capturar 130 especies entre el Río Normal y el Inframundo Volcánico (desbloqueable al Nivel 10).'}
                   </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                    <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                      <strong className="text-white block mb-1">🎮 {lang === 'en' ? 'Controls' : 'Controles'}</strong>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
+                      <strong className="text-white block mb-1 text-xs sm:text-sm">
+                        {lang === 'en' ? '1. Cast & Hook' : '1. Lanzamiento y Picada'}
+                      </strong>
                       <p className="text-xs text-slate-300">
                         {lang === 'en'
-                          ? 'PC: Mouse or keyboard action keys. Mobile: Responsive touch buttons optimized for vertical and horizontal play.'
-                          : 'PC: Ratón o teclas de acción. Móvil: Botones táctiles adaptados para jugar en vertical y horizontal.'}
+                          ? 'Tap the main hook button (or Space / Enter on PC) to cast. When «!» appears, tap again immediately to hook the fish.'
+                          : 'Pulsa el botón principal del anzuelo (o Espacio / Enter en PC) para lanzar. Cuando salga «¡!», pulsa rápido para clavar.'}
                       </p>
                     </div>
-                    <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                      <strong className="text-white block mb-1">⭐ {lang === 'en' ? 'Rods & Baits' : 'Cañas y Cebos'}</strong>
+                    <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
+                      <strong className="text-white block mb-1 text-xs sm:text-sm">
+                        {lang === 'en' ? '2. Tension Minigame' : '2. Minijuego de Tensión'}
+                      </strong>
                       <p className="text-xs text-slate-300">
                         {lang === 'en'
-                          ? 'Upgrade rods and use specialized baits (Korean, Luck5) with finite inventory to boost your chances.'
-                          : 'Mejora tus cañas y utiliza cebos especializados (Coreano, Suerte5) con inventario finito para potenciar tus capturas.'}
+                          ? 'Rare+ species start a multi-stage duel: tap rapidly for Stage 1, then press and hold (or Space / W / Up) to keep the marker inside the green bar.'
+                          : 'De Rara en adelante se activa el duelo: pulsa rápido en la Fase 1 y después mantén pulsado (o Espacio / W / Arriba) para mantener el marcador en la zona verde.'}
                       </p>
                     </div>
-                    <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                      <strong className="text-white block mb-1">🍀 {lang === 'en' ? 'Lucky Chest' : 'Cofre de la Suerte'}</strong>
+                    <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
+                      <strong className="text-white block mb-1 text-xs sm:text-sm">
+                        {lang === 'en' ? '3. Market, Rods & Baits' : '3. Mercado, Cañas y Cebos'}
+                      </strong>
                       <p className="text-xs text-slate-300">
                         {lang === 'en'
-                          ? 'Every 100 catches, open the Lucky Chest for a 2x luck boost for 1:30 min (extendable via ads).'
-                          : 'Cada 100 pescas, abre el Cofre de la Suerte para activar un multiplicador 2x de suerte durante 1:30 min (extensible con anuncios).'}
+                          ? `Walk to the Market to sell weighted catches, expand your backpack up to 100 slots, and buy ${ROD_GUIDE_ROWS.length} rods and ${BAIT_GUIDE_ROWS.length} finite worm baits.`
+                          : `Ve al Mercado para vender tus capturas con peso real, ampliar tu mochila hasta 100 huecos y comprar ${ROD_GUIDE_ROWS.length} cañas y ${BAIT_GUIDE_ROWS.length} cebos finitos.`}
                       </p>
                     </div>
-                    <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                      <strong className="text-white block mb-1">👥 {lang === 'en' ? 'Friends & Clans' : 'Amigos y Clanes'}</strong>
+                    <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
+                      <strong className="text-white block mb-1 text-xs sm:text-sm">
+                        {lang === 'en' ? '4. Worlds, Cabin & Clans' : '4. Mundos, Cabaña y Clanes'}
+                      </strong>
                       <p className="text-xs text-slate-300">
                         {lang === 'en'
-                          ? 'Add friends via requests and join/create clans up to 30 members with roles (President, VP, Member) and clan catch rankings.'
-                          : 'Agrega amigos mediante solicitudes y únete o crea clanes de hasta 30 miembros con roles y clasificación por capturas.'}
+                          ? 'Reach Level 10 to unlock the Volcanic Underworld (1.2x coins) and your customizable 3D Forest Cabin. Join clans of up to 30 anglers and climb global rankings.'
+                          : 'Alcanza el Nivel 10 para desbloquear el Inframundo Volcánico (1,2x monedas) y tu Cabaña 3D personalizable. Únete a clanes de hasta 30 pescadores y sube en el ranking.'}
                       </p>
                     </div>
                   </div>
@@ -15859,37 +16098,20 @@ export default function App() {
                   <h4 className="font-display font-bold text-base text-[#38bdf8]">
                     {lang === 'en' ? 'Frequently Asked Questions' : 'Preguntas Frecuentes (FAQ)'}
                   </h4>
-                  <div className="flex flex-col gap-3">
-                    <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                      <strong className="text-white block mb-1">
-                        {lang === 'en' ? 'Does the game require downloads?' : '¿El juego requiere descargas?'}
-                      </strong>
-                      <p className="text-xs text-slate-300">
-                        {lang === 'en'
-                          ? 'No, Infinite Catch runs instantly in your web browser on PC and mobile devices.'
-                          : 'No, Infinite Catch se ejecuta directamente en tu navegador web tanto en PC como en dispositivos móviles.'}
-                      </p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                      <strong className="text-white block mb-1">
-                        {lang === 'en' ? 'How is progress saved?' : '¿Cómo se guarda el progreso?'}
-                      </strong>
-                      <p className="text-xs text-slate-300">
-                        {lang === 'en'
-                          ? 'Progress is automatically saved locally and synchronized in the cloud when you sign in with your Google account.'
-                          : 'El progreso se guarda automáticamente de forma local y se sincroniza en la nube al iniciar sesión con tu cuenta de Google.'}
-                      </p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                      <strong className="text-white block mb-1">
-                        {lang === 'en' ? 'What is the maximum level?' : '¿Cuál es el nivel máximo?'}
-                      </strong>
-                      <p className="text-xs text-slate-300">
-                        {lang === 'en'
-                          ? 'Progression extends up to level 100 with smooth scaling and special reward milestones.'
-                          : 'La progresión se extiende hasta el nivel 100 con escalado suave y hitos de recompensa especiales.'}
-                      </p>
-                    </div>
+                  <div className="flex flex-col gap-2.5">
+                    {EXPANDED_FAQS.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-3.5 rounded-xl bg-white/5 border border-white/10"
+                      >
+                        <strong className="text-white block mb-1 text-xs sm:text-sm">
+                          {lang === 'en' ? item.qEn : item.qEs}
+                        </strong>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          {lang === 'en' ? item.aEn : item.aEs}
+                        </p>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -15897,33 +16119,85 @@ export default function App() {
               {guideModalTab === 'legal' && (
                 <div className="flex flex-col gap-3">
                   <h4 className="font-display font-bold text-base text-[#38bdf8]">
-                    {lang === 'en' ? 'Privacy Policy & Terms of Use' : 'Política de Privacidad y Términos de Uso'}
+                    {lang === 'en' ? 'Privacy Policy & Data Storage' : 'Política de Privacidad y Datos'}
                   </h4>
-                  <p className="text-xs text-slate-300">
+                  <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
                     {lang === 'en'
-                      ? 'Infinite Catch uses local storage and technical cookies to maintain your game saves, inventory, and preferences. We also incorporate third-party advertising partners such as Google AdSense in full compliance with GDPR and privacy regulations.'
-                      : 'Infinite Catch utiliza almacenamiento local y cookies técnicas para mantener tus partidas guardadas, inventario y preferencias. Asimismo, incorpora socios publicitarios de terceros como Google AdSense en pleno cumplimiento del RGPD y normativas de privacidad.'}
+                      ? 'Infinite Catch stores your game progress, inventory, unlocks, audio volume, and language settings locally on your device (localStorage) so your progress persists automatically without requiring an account.'
+                      : 'Infinite Catch guarda tu progreso, inventario, desbloqueos, volumen de audio e idioma de forma local en tu dispositivo (localStorage) para que tu partida se conserve automáticamente sin necesidad de cuenta.'}
                   </p>
-                  <div className="p-3 rounded-xl bg-white/5 border border-white/10 flex flex-col gap-1.5">
-                    <strong className="text-white">
-                      {lang === 'en' ? 'Contact & Support' : 'Contacto y Soporte'}
+                  <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                    <strong className="text-white block text-xs sm:text-sm">
+                      {lang === 'en' ? 'Optional Google Sign-In & Cloud Sync' : 'Inicio de Sesión con Google y Nube (Opcional)'}
+                    </strong>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {lang === 'en'
+                        ? 'If you choose to sign in with Google, Firebase Authentication verifies your session and Firebase Firestore stores your private player save plus public leaderboard/clan stats (display nickname, avatar, catches, and clan membership—never your private email).'
+                        : 'Si eliges iniciar sesión con Google, Firebase Authentication verifica tu sesión y Firebase Firestore guarda tu partida privada junto con tus estadísticas públicas de ranking/clan (apodo visible, avatar, capturas y clan; nunca se muestra tu correo privado).'}
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                    <strong className="text-white block text-xs sm:text-sm">
+                      {lang === 'en' ? 'Advertising & User Controls' : 'Publicidad y Control del Usuario'}
+                    </strong>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {lang === 'en'
+                        ? 'The web version uses Google AdSense and packaged mobile versions may use Google AdMob to keep Infinite Catch free to play. You can reset your game progress anytime from the Pause menu or clear site/app storage from your device settings.'
+                        : 'La versión web utiliza Google AdSense y las versiones empaquetadas en móvil pueden usar Google AdMob para mantener Infinite Catch gratuito. Puedes borrar tu progreso cuando quieras desde el menú de Pausa o limpiar el almacenamiento desde los ajustes de tu dispositivo.'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {guideModalTab === 'support' && (
+                <div className="flex flex-col gap-3">
+                  <h4 className="font-display font-bold text-base text-[#38bdf8]">
+                    {lang === 'en' ? 'Help, Troubleshooting & Support' : 'Ayuda, Solución de Problemas y Soporte'}
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
+                      <strong className="text-white block mb-1 text-xs sm:text-sm">
+                        {lang === 'en' ? 'Smooth Performance' : 'Rendimiento y Fluidez'}
+                      </strong>
+                      <p className="text-xs text-slate-300">
+                        {lang === 'en'
+                          ? 'If frame rate drops on older phones, switch Graphics Quality in the Pause menu to Optimized (Low) to reduce extra water and particle effects.'
+                          : 'Si notas caídas de FPS en dispositivos antiguos, cambia la Calidad Gráfica en el menú de Pausa a modo Optimizado (Bajo) para reducir partículas y reflejos.'}
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
+                      <strong className="text-white block mb-1 text-xs sm:text-sm">
+                        {lang === 'en' ? 'Saves & Audio Controls' : 'Guardado y Controles de Audio'}
+                      </strong>
+                      <p className="text-xs text-slate-300">
+                        {lang === 'en'
+                          ? 'Progress saves immediately after every catch, purchase, or unlock. Music and SFX sliders in Pause persist automatically and pause cleanly when you switch apps.'
+                          : 'El progreso se guarda al instante tras cada captura, compra o desbloqueo. Los controles de Música y Efectos en Pausa se recuerdan solos y se pausan al minimizar la app.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-white/5 border border-white/15 flex flex-col gap-1.5">
+                    <strong className="text-white text-sm">
+                      {lang === 'en' ? 'Contact & Bug Reports' : 'Contacto y Reporte de Errores'}
                     </strong>
                     <p className="text-xs text-slate-300">
-                      {lang === 'en' ? 'For any inquiries or support, reach out to us at:' : 'Para cualquier consulta o soporte, puedes contactarnos en:'}
+                      {lang === 'en'
+                        ? 'Need help with your account, found a bug, or want to share feedback? Write to our support inbox:'
+                        : '¿Necesitas ayuda con tu cuenta, encontraste un error o quieres enviar sugerencias? Escríbenos a nuestro correo de soporte:'}
                     </p>
                     <a
                       href="mailto:contacto.InfiniteCatch@gmail.com"
                       data-testid="guide-contact-email-link"
-                      className="text-sky-400 font-bold hover:underline"
+                      className="text-sky-400 font-bold hover:underline inline-flex items-center gap-1.5 mt-1"
                     >
-                      ✉️ contacto.InfiniteCatch@gmail.com
+                      <span>contacto.InfiniteCatch@gmail.com</span>
                     </a>
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="px-5 py-3 bg-[#090d16] border-t border-white/10 flex justify-end">
+            <div className="sticky bottom-0 px-5 py-3 bg-[#090d16] border-t border-white/10 flex justify-end">
               <button
                 type="button"
                 onClick={() => setShowGuidePrivacyModal(false)}
